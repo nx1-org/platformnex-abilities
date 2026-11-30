@@ -268,8 +268,22 @@ evidence_case allow "$ev_repo" 'gh pr view 12' 'opted in, gh pr view is not gate
 touch "$ev_repo/evidence/after.png"
 evidence_case allow "$ev_repo" 'gh pr create --fill' 'opted in, a fresh picture in ./evidence/'
 evidence_case allow "$ev_repo" 'git push -u origin HEAD && gh pr create --fill' 'opted in, fresh evidence, push then create'
-rm "$ev_repo/evidence/after.png"; printf 'Docs only.\n' > "$ev_repo/evidence/NOT-NEEDED.md"
-evidence_case allow "$ev_repo" 'gh pr create --fill' 'opted in, NOT-NEEDED.md says why'
+rm "$ev_repo/evidence/after.png"
+# Without evidence the gate tells Claude to ask the user whether the pull request needs any.
+ask_msg="$(printf '%s' '{"tool_name":"Bash","tool_input":{"command":"gh pr create --fill"}}' | CLAUDE_PROJECT_DIR="$ev_repo" bash "$here/pr-evidence.sh" pre 2>&1 >/dev/null)"
+count=$((count + 1))
+if printf '%s' "$ask_msg" | grep -q 'Ask the user' && printf '%s' "$ask_msg" | grep -q 'Never'; then
+  printf 'ok    %-5s %s\n' block "evidence: the pause message tells Claude to ask the user"
+else printf 'FAIL  pause message does not ask the user: %s\n' "$ask_msg"; fail=1; fi
+# The user's "not needed" counts for the branch it was given for, and only that one.
+git -C "$ev_repo" init -q -b feat/12-export 2>/dev/null || { git -C "$ev_repo" init -q && git -C "$ev_repo" symbolic-ref HEAD refs/heads/feat/12-export; }
+printf 'branch: feat/12-export\nreason: Docs only.\n' > "$ev_repo/evidence/NOT-NEEDED.md"
+evidence_case allow "$ev_repo" 'gh pr create --fill' 'opted in, the user said this branch needs none'
+git -C "$ev_repo" symbolic-ref HEAD refs/heads/feat/13-other
+evidence_case block "$ev_repo" 'gh pr create --fill' 'opted in, "not needed" was for another branch'
+touch -d '3 days ago' "$ev_repo/evidence/NOT-NEEDED.md" 2>/dev/null
+git -C "$ev_repo" symbolic-ref HEAD refs/heads/feat/12-export
+evidence_case block "$ev_repo" 'gh pr create --fill' 'opted in, "not needed" older than 24 h'
 # After the pull request is opened: a reminder to attach the pictures, only where opted in.
 post_out="$(printf '%s' '{"tool_name":"Bash","tool_input":{"command":"gh pr create --fill"}}' | CLAUDE_PROJECT_DIR="$ev_repo" bash "$here/pr-evidence.sh" post)"
 count=$((count + 1))

@@ -2,9 +2,10 @@
 # PR evidence gate, opt-in per repository. A repository opts in by committing a `.pr-evidence`
 # file at its root. Nothing happens anywhere else.
 #
-#   pr-evidence.sh pre   PreToolUse on Bash: blocks `gh pr create` (exit 2, reason on stderr) until
+#   pr-evidence.sh pre   PreToolUse on Bash: pauses `gh pr create` (exit 2, reason on stderr) until
 #                        ./evidence/ holds a picture or a test/output file changed in the last 24 h,
-#                        or ./evidence/NOT-NEEDED.md says why this change needs none.
+#                        and tells Claude to ask the user whether this pull request needs evidence.
+#                        A "no" is written to ./evidence/NOT-NEEDED.md for that branch and lets it through.
 #   pr-evidence.sh post  PostToolUse on Bash: after `gh pr create`, tells Claude to attach the
 #                        pictures to the pull request as comment attachments (never committed).
 #
@@ -28,23 +29,34 @@ dir="$repo/evidence"
 max_age_min="${PR_EVIDENCE_MAX_AGE_MIN:-1440}"
 
 if [ "$mode" = pre ]; then
-  if [ -d "$dir" ] && find "$dir" -maxdepth 2 -type f -mmin "-$max_age_min" \
-       \( -iname '*.png' -o -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.gif' -o -iname '*.webp' \
-          -o -iname '*.txt' -o -iname '*.log' -o -iname '*.md' -o -iname '*.json' -o -iname '*.html' \) \
-       2>/dev/null | grep -q .; then
+  # The branch the pull request is for: an answer of "not needed" counts for this branch only.
+  branch="$(git -C "$repo" symbolic-ref --short HEAD 2>/dev/null || git -C "$repo" rev-parse --abbrev-ref HEAD 2>/dev/null || true)"
+  fresh() { [ -d "$dir" ] && find "$dir" -maxdepth 2 -type f -mmin "-$max_age_min" "$@" 2>/dev/null | grep -q .; }
+  # Evidence captured in the last 24 hours (the user's "not needed" note doesn't count as evidence).
+  if fresh \( -iname '*.png' -o -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.gif' -o -iname '*.webp' \
+           -o -iname '*.txt' -o -iname '*.log' -o -iname '*.md' -o -iname '*.json' -o -iname '*.html' \) \
+           ! -name 'NOT-NEEDED.md'; then
     exit 0
   fi
-  cat >&2 <<'MSG'
-Blocked by the pnx-harness PR evidence gate: this repository asks for evidence before a pull request
-(it has a .pr-evidence file), and ./evidence/ has nothing from the last 24 hours.
+  # The user said this branch needs none.
+  if fresh -name 'NOT-NEEDED.md' && { [ -z "$branch" ] || grep -Fqx "branch: $branch" "$dir/NOT-NEEDED.md"; }; then
+    exit 0
+  fi
+  cat >&2 <<MSG
+Paused by the pnx-harness PR evidence gate: this repository asks for evidence on every pull request
+(it has a .pr-evidence file), and there is none yet for branch ${branch:-?} in ./evidence/.
 
-Capture it first, then run gh pr create again:
-- UI change: before and after screenshots (main vs this branch, same steps), made-up data only.
-- Backend change: test output, API responses and read-only query results that show the fix.
-- Bug fix: show the problem on main (a failing test or the wrong response), then the fixed result.
-- Save the files in ./evidence/ (git-ignored). No secrets, tokens, personal or customer data.
-- If this change truly needs no evidence (docs only, version bump), write ./evidence/NOT-NEEDED.md
-  with one line saying why.
+Ask the user before going any further, with your question tool: "Does this pull request need
+evidence?", two choices: "Yes, capture evidence" and "No, not needed" (with their reason). Never
+answer it yourself.
+- Yes: capture it into ./evidence/ (git-ignored), then run gh pr create again.
+    UI change: before and after screenshots (main vs this branch, same steps), made-up data only.
+    Backend change: test output, API responses and read-only query results that show the fix.
+    Bug fix: the problem on main (a failing test or the wrong response), then the fixed result.
+    No secrets, tokens, personal or customer data.
+- No: write ./evidence/NOT-NEEDED.md with exactly these two lines, then run gh pr create again:
+    branch: ${branch:-<branch>}
+    reason: <the user's reason, in their words>
 MSG
   exit 2
 fi
