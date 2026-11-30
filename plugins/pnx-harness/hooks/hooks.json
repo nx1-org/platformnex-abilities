@@ -1,5 +1,5 @@
 {
-  "description": "Guardrails for work on PlatformNEX services: blocks commands that deploy, change clusters or access, read secrets, or rewrite history; blocks edits to secrets, guardrail files and files outside the repository; formats Python files after an edit; and shows a short notice each time Claude Code opens with what is left to set up.",
+  "description": "Guardrails for work on PlatformNEX services: blocks commands that deploy, change clusters or access, read secrets, or rewrite history; blocks edits to secrets, guardrail files and files outside the repository; in repositories with a .pr-evidence file, asks for evidence before a pull request and has it attached to the pull request; formats Python files after an edit; and shows a short notice each time Claude Code opens with what is left to set up.",
   "hooks": {
     "SessionStart": [
       {
@@ -20,6 +20,11 @@
           {
             "type": "command",
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/guard-bash.sh\"",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/pr-evidence.sh\" pre",
             "timeout": 10
           }
         ]
@@ -43,6 +48,16 @@
             "type": "command",
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/post-edit.sh\"",
             "timeout": 20
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/pr-evidence.sh\" post",
+            "timeout": 10
           }
         ]
       }
