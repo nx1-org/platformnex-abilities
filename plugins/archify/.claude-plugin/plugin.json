@@ -1,0 +1,16 @@
+{
+  "name": "archify",
+  "description": "Archify diagrams and PR walkthroughs: validated architecture, workflow, sequence, ERD and other diagrams as standalone HTML, and archify-pr, which builds before-and-after change diagrams for a pull request and attaches them to its description. Mirrored from tt-a1i/archify at a pinned commit, without its Code Analysis module.",
+  "version": "3.3.5",
+  "author": {
+    "name": "tt-a1i"
+  },
+  "license": "Apache-2.0",
+  "repository": "https://github.com/tt-a1i/archify",
+  "keywords": [
+    "diagrams",
+    "architecture",
+    "pull-request",
+    "review"
+  ]
+}

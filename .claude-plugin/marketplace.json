@@ -125,6 +125,12 @@
       "source": "./plugins/harness-operate",
       "description": "Operate phase: observability, incident response and postmortems, SLOs/alerts/runbooks, cost review and release verification with canary.",
       "version": "1.0.0"
+    },
+    {
+      "name": "archify",
+      "source": "./plugins/archify",
+      "description": "Archify diagrams and PR walkthroughs: validated architecture, workflow, sequence, ERD and other diagrams as standalone HTML, and archify-pr, which builds before-and-after change diagrams for a pull request and attaches them to its description. Mirrored from tt-a1i/archify at a pinned commit, without its Code Analysis module.",
+      "version": "3.3.5"
     }
   ]
 }
