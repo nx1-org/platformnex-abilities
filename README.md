@@ -46,7 +46,7 @@ The `harness-*` bundles are tool-neutral by design. Anything that names Platform
 
 ### Workflow, design and utilities
 
-`ccw-workflow`, `bencium-ux`, `design-taste`, `frontend-design`, `playwright-skill`, `commit-message` and `plugin-dev`. Some are third-party and pinned to a commit.
+`ccw-workflow`, `bencium-ux`, `design-taste`, `frontend-design`, `playwright-skill`, `commit-message`, `plugin-dev` and `archify` (diagrams and pull request walkthroughs, see [its README](plugins/archify/README.md)). Some are third-party and pinned to a commit.
 
 Which plugins load for you, and whether a plugin's hooks run, is decided by managed settings. In particular the `pnx-harness` guard hooks do nothing until an administrator enables the plugin.
 
