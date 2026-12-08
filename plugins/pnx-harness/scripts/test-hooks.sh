@@ -248,5 +248,53 @@ file_case block "$HOME/.claude/settings.json"
 file_case block "$HOME/.claude.json"
 file_case block "/etc/hosts"
 
+# --- PR evidence gate (pr-evidence.sh), opt-in through a .pr-evidence file in the repository ---
+evidence_case() { # evidence_case <allow|block> <repo dir> <command> <label>
+  local saved="$CLAUDE_PROJECT_DIR"
+  CLAUDE_PROJECT_DIR="$2"
+  expect "pr-evidence.sh" "$1" "{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":$(json_escape "$3")}}" "evidence: $4"
+  CLAUDE_PROJECT_DIR="$saved"
+}
+ev_repo="$(mktemp -d)"
+evidence_case allow "$ev_repo" 'gh pr create --fill' 'a repository without .pr-evidence is not gated'
+touch "$ev_repo/.pr-evidence"
+evidence_case block "$ev_repo" 'gh pr create --fill' 'opted in, no ./evidence/'
+mkdir -p "$ev_repo/evidence"
+evidence_case block "$ev_repo" 'gh pr create --title x --body y' 'opted in, ./evidence/ empty'
+touch -d '3 days ago' "$ev_repo/evidence/old.png" 2>/dev/null || touch -t "$(date -v-3d +%Y%m%d%H%M 2>/dev/null)" "$ev_repo/evidence/old.png"
+evidence_case block "$ev_repo" 'gh pr create --fill' 'opted in, only evidence older than 24 h'
+evidence_case allow "$ev_repo" 'git push -u origin feat/12-export' 'opted in, other commands are not gated'
+evidence_case allow "$ev_repo" 'gh pr view 12' 'opted in, gh pr view is not gated'
+touch "$ev_repo/evidence/after.png"
+evidence_case allow "$ev_repo" 'gh pr create --fill' 'opted in, a fresh picture in ./evidence/'
+evidence_case allow "$ev_repo" 'git push -u origin HEAD && gh pr create --fill' 'opted in, fresh evidence, push then create'
+rm "$ev_repo/evidence/after.png"
+# Without evidence the gate tells Claude to ask the user whether the pull request needs any.
+ask_msg="$(printf '%s' '{"tool_name":"Bash","tool_input":{"command":"gh pr create --fill"}}' | CLAUDE_PROJECT_DIR="$ev_repo" bash "$here/pr-evidence.sh" pre 2>&1 >/dev/null)"
+count=$((count + 1))
+if printf '%s' "$ask_msg" | grep -q 'Ask the user' && printf '%s' "$ask_msg" | grep -q 'Never'; then
+  printf 'ok    %-5s %s\n' block "evidence: the pause message tells Claude to ask the user"
+else printf 'FAIL  pause message does not ask the user: %s\n' "$ask_msg"; fail=1; fi
+# The user's "not needed" counts for the branch it was given for, and only that one.
+git -C "$ev_repo" init -q -b feat/12-export 2>/dev/null || { git -C "$ev_repo" init -q && git -C "$ev_repo" symbolic-ref HEAD refs/heads/feat/12-export; }
+printf 'branch: feat/12-export\nreason: Docs only.\n' > "$ev_repo/evidence/NOT-NEEDED.md"
+evidence_case allow "$ev_repo" 'gh pr create --fill' 'opted in, the user said this branch needs none'
+git -C "$ev_repo" symbolic-ref HEAD refs/heads/feat/13-other
+evidence_case block "$ev_repo" 'gh pr create --fill' 'opted in, "not needed" was for another branch'
+touch -d '3 days ago' "$ev_repo/evidence/NOT-NEEDED.md" 2>/dev/null
+git -C "$ev_repo" symbolic-ref HEAD refs/heads/feat/12-export
+evidence_case block "$ev_repo" 'gh pr create --fill' 'opted in, "not needed" older than 24 h'
+# After the pull request is opened: a reminder to attach the pictures, only where opted in.
+post_out="$(printf '%s' '{"tool_name":"Bash","tool_input":{"command":"gh pr create --fill"}}' | CLAUDE_PROJECT_DIR="$ev_repo" bash "$here/pr-evidence.sh" post)"
+count=$((count + 1))
+if printf '%s' "$post_out" | grep -q '"additionalContext"' && printf '%s' "$post_out" | grep -q 'user-attachments'; then
+  printf 'ok    %-5s %s\n' post "evidence: after gh pr create, the attach reminder is given"
+else printf 'FAIL  post reminder missing: %s\n' "$post_out"; fail=1; fi
+post_out="$(printf '%s' '{"tool_name":"Bash","tool_input":{"command":"gh pr create --fill"}}' | CLAUDE_PROJECT_DIR="/work/repo" bash "$here/pr-evidence.sh" post)"
+count=$((count + 1))
+if [ -z "$post_out" ]; then printf 'ok    %-5s %s\n' post "evidence: no reminder where the repository has not opted in"
+else printf 'FAIL  reminder given without opt-in\n'; fail=1; fi
+rm -rf "$ev_repo"
+
 if [ $fail -eq 0 ]; then echo "All $count hook tests passed."; else echo "Some hook tests FAILED."; fi
 exit $fail
