@@ -531,23 +531,23 @@ test('switching to another environment connects there at once and asks only that
   const clock = mock.clock(on, { now: Date.parse('2026-11-17T09:30:00Z') })
   const sent: Sent[] = []
   stubWorld(on, sent)
-  const DIT1 = 'https://agentic-platformnex-portal.dit1.ivedha.dev'
+  const DIT2 = 'https://agentic-platformnex-portal.dit2.ivedha.dev'
 
   await $.session.start({ cwd: '/w/gateway', surface: 'terminal', isInteractive: true })
   await clock.settle()
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   await ui.press({ key: 'conn-open' })
-  await ui.press({ key: 'env-dit1' })
+  await ui.press({ key: 'env-dit2' })
   sent.length = 0
   await ui.input({ key: 'setup-key', text: 'pnx_other_test_key_do_not_use' })
   await clock.settle()
 
   expect(await ui.find({ type: 'Text', text: /^CONNECTION$/ })).toBeUndefined()
-  expect((await ui.find({ type: 'Text', text: /^connected to / }))?.text).toBe('connected to dit1')
+  expect((await ui.find({ type: 'Text', text: /^connected to / }))?.text).toBe('connected to dit2')
   expect(sent.length).toBeGreaterThan(0)
-  expect(sent.every(r => r.url.startsWith(`${DIT1}/`))).toBe(true)
-  // A token of its own: the one from the earlier connection is never sent to dit1.
-  expect(sent.some(r => r.url === `${DIT1}/api/catalog/auth/api-key-token`)).toBe(true)
+  expect(sent.every(r => r.url.startsWith(`${DIT2}/`))).toBe(true)
+  // A token of its own: the one from the earlier connection is never sent to dit2.
+  expect(sent.some(r => r.url === `${DIT2}/api/catalog/auth/api-key-token`)).toBe(true)
   // Neither key is ever drawn.
   expect(JSON.stringify(await ui.drawn())).not.toContain('pnx_other_test_key')
   expect(JSON.stringify(await ui.drawn())).not.toContain(KEY)
@@ -971,14 +971,14 @@ test('a very broad folder is searched only so far, so a refresh never hangs on i
 test('a refresh still running for the old connection never shows its data after a switch', { options: OPTIONS }, async ($, on) => {
   const clock = mock.clock(on, { now: Date.parse('2026-11-17T09:30:00Z') })
   const sent: Sent[] = []
-  const DIT1 = 'https://agentic-platformnex-portal.dit1.ivedha.dev'
+  const DIT2 = 'https://agentic-platformnex-portal.dit2.ivedha.dev'
   const web = { ...BY_REPO.data.items[0], entityRef: 'component:default/web', name: 'web', title: 'Web' }
   let release = (): void => undefined
   const until = new Promise<void>(resolve => {
     release = resolve
   })
   // The second scan is the ⟳ refresh below, still with the old connection: it waits until the switch is done.
-  stubWorld(on, sent, { holdScan: { scan: 2, until }, byRepoAt: { [DIT1]: { success: true, data: { items: [web] } } } })
+  stubWorld(on, sent, { holdScan: { scan: 2, until }, byRepoAt: { [DIT2]: { success: true, data: { items: [web] } } } })
 
   await $.session.start({ cwd: '/w/gateway', surface: 'terminal', isInteractive: true })
   await clock.settle()
@@ -987,14 +987,14 @@ test('a refresh still running for the old connection never shows its data after 
 
   await ui.press({ key: 'refresh' })
   await ui.press({ key: 'conn-open' })
-  await ui.press({ key: 'env-dit1' })
+  await ui.press({ key: 'env-dit2' })
   await ui.input({ key: 'setup-key', text: 'pnx_other_test_key_do_not_use' })
   await clock.settle()
   // The old refresh ends now, with the old environment's answer.
   release()
   await clock.settle()
 
-  expect((await ui.find({ type: 'Text', text: /^connected to / }))?.text).toBe('connected to dit1')
+  expect((await ui.find({ type: 'Text', text: /^connected to / }))?.text).toBe('connected to dit2')
   expect((await ui.find({ type: 'Text', text: /^WEB$/ }))?.text).toBe('WEB')
   expect(await ui.find({ type: 'Text', text: /^GATEWAY$/ })).toBeUndefined()
   await ui.unmount()
