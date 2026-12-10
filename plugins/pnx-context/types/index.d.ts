@@ -145,8 +145,8 @@ export type Ui = {
   pending?: { entityRef: string; environmentId: number; environmentName: string; branch: string; head?: string }
   /** The result of the last action, one line plus an optional link. */
   notice?: { text: string; url?: string; title?: string; tone?: 'success' | 'error' }
-  /** Setup in the pane: the environment picked (prod, dit1), whether a key is being checked, and the last result. Never the key. */
-  setupEnv?: 'prod' | 'dit1'
+  /** Setup in the pane: the environment picked (prod, dit2), whether a key is being checked, and the last result. Never the key. */
+  setupEnv?: 'prod' | 'dit2'
   setupBusy?: boolean
   setupNote?: { text: string; tone: 'error' | 'info' }
   /** The steps of connecting that went well (key accepted, saved, connected), shown with a ✓. */
