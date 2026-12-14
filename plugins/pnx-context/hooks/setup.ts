@@ -7,7 +7,7 @@
 /** The PlatformNEX environments the pane offers, production first. */
 export const ENVIRONMENTS = [
   { id: 'prod', label: 'Production', base: 'https://agentic-platformnex-portal.prod.ivedha.dev' },
-  { id: 'dit1', label: 'dit1', base: 'https://agentic-platformnex-portal.dit1.ivedha.dev' },
+  { id: 'dit2', label: 'dit2', base: 'https://agentic-platformnex-portal.dit2.ivedha.dev' },
 ] as const
 
 export type EnvironmentId = (typeof ENVIRONMENTS)[number]['id']

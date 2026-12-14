@@ -13,7 +13,7 @@ test('takes the pnx_ key out of whatever was pasted, and nothing else', () => {
 
 test('offers production first, knows the saved address, and links the API keys page', () => {
   expect(ENVIRONMENTS[0].id).toBe('prod')
-  expect(environmentOf('https://agentic-platformnex-portal.dit1.ivedha.dev')).toBe('dit1')
+  expect(environmentOf('https://agentic-platformnex-portal.dit2.ivedha.dev')).toBe('dit2')
   expect(environmentOf('https://elsewhere.example')).toBeUndefined()
   expect(apiKeysUrl(baseOf('prod'))).toBe('https://agentic-platformnex-portal.prod.ivedha.dev/account/api-keys')
 })
