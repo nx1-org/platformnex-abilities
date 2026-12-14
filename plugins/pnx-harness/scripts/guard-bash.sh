@@ -92,7 +92,7 @@ if hasx 'gh[[:space:]]+pr[[:space:]]+create'; then
     done
   fi
   if [ "$costok" = 0 ]; then
-    printf '%s\n' '{"systemMessage":"pnx-harness FinOps: this pull request has no Cost section. Every plan and pull request states its cost (pnx-harness:finops-first).","hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"The pull request body has no \"## Cost\" section. Add one with the template cost-section.md from pnx-harness:finops-first (today, change, worst case and ceiling, options, check date), or one line saying \"No cost change\" and why, then update the body with gh pr edit --body-file."}}'
+    printf '%s\n' '{"systemMessage":"pnx-harness FinOps: this pull request has no Cost section. Every plan and pull request states its cost (FinOps and cost policy).","hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"The pull request body has no \"## Cost\" section. Add one with the template cost-section.md in the pnx-harness:pr skill (today, change, worst case and ceiling, options, check date), or one line saying \"No cost change\" and why, then update the body with gh pr edit --body-file."}}'
   fi
 fi
 

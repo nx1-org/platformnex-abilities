@@ -1,6 +1,6 @@
 # Policies
 
-Nine short policies. Each one says what must be true, and points at the
+Ten short policies. Each one says what must be true, and points at the
 mechanism in the harness that makes it true. A policy with no mechanism is
 marked **(manual)**, and those are the ones auditors will sample.
 
@@ -15,6 +15,7 @@ marked **(manual)**, and those are the ones auditors will sample.
 | [Vendor and third-party](vendor-and-third-party-policy.md) | Onboarding, review, sub-processors |
 | [Business continuity and backup](business-continuity-and-backup.md) | RTO/RPO, backups, restore tests |
 | [Risk management](risk-management.md) | Risk register, scoring, treatment |
+| [FinOps and cost](finops-and-cost-policy.md) | Cost-first design, approval for new spend, defaults, guardrails, stopping new spend |
 
 ## How policies change
 

@@ -21,8 +21,8 @@
         "owner": "cost-review"
       },
       {
-        "prompt": "Write the plan for moving our Redis into the cluster",
-        "owner": "finops-first"
+        "prompt": "Write the ADR for moving our Redis into the cluster",
+        "owner": "adr"
       },
       {
         "prompt": "Production is returning 500s, help me triage",

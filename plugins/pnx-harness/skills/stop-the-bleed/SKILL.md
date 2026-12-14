@@ -18,7 +18,7 @@ Containment is always a proposal: a pull request through the GitOps or IaC repos
 - "Why did the bill go up?", "what is new this week?"
 - Before a savings plan is reported, so new cost is shown next to it
 
-Not for: designing a new change with cost in mind (use `pnx-harness:finops-first`), or a single change's estimate and ceiling (use `harness-operate:cost-review`).
+Not for: a single change's estimate and ceiling (use `harness-operate:cost-review`). Cost-first rules for new work are in the FinOps and cost policy (`engineering-harness/policies/finops-and-cost-policy.md`).
 
 ## Process
 
