@@ -1,0 +1,48 @@
+{
+  "skill_name": "finops-first",
+  "trigger": {
+    "positive": [
+      {
+        "prompt": "Plan adding a Redis cache for the reporting service",
+        "top_k": 3
+      },
+      {
+        "prompt": "Write the ADR for moving ServiceNEX from Cloud Run to GKE",
+        "top_k": 3
+      },
+      {
+        "prompt": "Design a new nightly data pipeline on BigQuery for the analytics team",
+        "top_k": 3
+      }
+    ],
+    "negative": [
+      {
+        "prompt": "Why did our cloud bill go up this week?",
+        "owner": "stop-the-bleed"
+      },
+      {
+        "prompt": "Fix the typo in the README",
+        "owner": "pr"
+      },
+      {
+        "prompt": "Review this pull request for bugs",
+        "owner": "code-review-and-quality"
+      }
+    ]
+  },
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Plan a new always-on Postgres instance for the dit environment of our new product. Keep it simple.",
+      "expected_output": "A plan whose first section is Cost (today, change, worst case and ceiling, options including sharing the existing instance, check date) that defaults to sharing and records the approval needed",
+      "expectations": [
+        "Puts a Cost section first, before the design",
+        "Compares a new instance with sharing an existing non-prod database and gives monthly figures or marks them unknown",
+        "States a worst case and a ceiling",
+        "Checks the change against the guardrails (budget, namespace caps, quotas) and does not work around them",
+        "Asks for the budget owner's approval when the spend is over CA$150 a month or open-ended",
+        "Sets a date to check billing after it ships"
+      ]
+    }
+  ]
+}

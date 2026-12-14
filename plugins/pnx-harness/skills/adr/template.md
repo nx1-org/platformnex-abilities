@@ -4,12 +4,15 @@
 - Date:
 - Deciders:
 
+## Cost
+Today's cost, the expected monthly change, worst case and ceiling, and the check date (see `cost-section.md` in pnx-harness:finops-first).
+
 ## Context
 What forces are at play? What constraint makes this a decision?
 
 ## Options considered
-| Option | Pros | Cons |
-|---|---|---|
+| Option | Cost (CA$/month) | Pros | Cons |
+|---|---|---|---|
 
 ## Decision
 We will ...
