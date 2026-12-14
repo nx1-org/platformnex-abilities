@@ -8,7 +8,8 @@ here="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=lib.sh
 . "$here/lib.sh"
 
-cmd="$(json_field command)"
+input="$(cat)"
+cmd="$(printf '%s' "$input" | json_field command)"
 if [ $? -eq 3 ]; then
   echo "pnx-harness guard-bash: neither jq nor python3 is installed, so commands cannot be checked. Install jq." >&2
   exit 2
@@ -77,5 +78,22 @@ has '(^|[[:space:];&|])sudo[[:space:]]' && block "sudo"
 has '(cat|less|more|head|tail|grep|awk|sed|cp|base64|xxd)[^;&|]*[[:space:]/]\.env(\.local|\.pnx)?([^a-zA-Z0-9._-]|$)' && block "reading .env"
 has '(cat|less|head|tail|cp|base64|scp)[^;&|]*(\.ssh/|\.config/(gcloud|pnx)|id_(rsa|ed25519)|\.pem([[:space:]]|$)|\.tfstate)' && block "reading keys, credentials, or state"
 has '(^|[[:space:];&|])(printenv|env)[[:space:]]*($|[|>;&])' && block "dumping the environment"
+
+
+# --- FinOps: every pull request states its cost. Warns, never blocks: exit 0 with a message for
+# the user and context for the agent, and no permission decision, so the normal prompt still applies.
+if hasx 'gh[[:space:]]+pr[[:space:]]+create'; then
+  costok=0
+  printf '%s' "$cmd" | grep -Eiq '#{1,6}[[:space:]]*Cost([^a-zA-Z]|$)' && costok=1
+  bf="$(printf '%s' "$cmd" | sed -nE "s/.*(--body-file|[[:space:]]-F)[[:space:]=]+(\"([^\"]+)\"|'([^']+)'|([^[:space:]]+)).*/\3\4\5/p" | head -n 1)"
+  if [ "$costok" = 0 ] && [ -n "$bf" ] && [ "$bf" != "-" ]; then
+    for f in "$bf" "${CLAUDE_PROJECT_DIR:-.}/$bf"; do
+      if [ -f "$f" ] && grep -Eiq '^#{1,6}[[:space:]]*Cost([^a-zA-Z]|$)' "$f"; then costok=1; break; fi
+    done
+  fi
+  if [ "$costok" = 0 ]; then
+    printf '%s\n' '{"systemMessage":"pnx-harness FinOps: this pull request has no Cost section. Every plan and pull request states its cost (FinOps and cost policy).","hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"The pull request body has no \"## Cost\" section. Add one with the template cost-section.md in the pnx-harness:pr skill (today, change, worst case and ceiling, options, check date), or one line saying \"No cost change\" and why, then update the body with gh pr edit --body-file."}}'
+  fi
+fi
 
 exit 0

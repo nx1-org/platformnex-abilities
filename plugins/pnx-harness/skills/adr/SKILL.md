@@ -26,7 +26,8 @@ An ADR records one decision, the options that were on the table and why one won.
 
 ## Verification
 
-- [ ] At least two options, each with costs
+- [ ] At least two options, each with costs, including a monthly CA$ figure
+- [ ] A Cost section (template `cost-section.md` in the pnx-harness:pr skill) comes before the context
 - [ ] The security, privacy and residency section is filled
 - [ ] Status is Proposed
 - [ ] New infrastructure is named, with the IaC pull request as the route

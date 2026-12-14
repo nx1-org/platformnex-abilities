@@ -1,0 +1,48 @@
+{
+  "skill_name": "stop-the-bleed",
+  "trigger": {
+    "positive": [
+      {
+        "prompt": "Our GCP bill jumped this week, find what is new and stop it",
+        "top_k": 3
+      },
+      {
+        "prompt": "The daily FinOps report flagged Cloud Storage operations, what do we do?",
+        "top_k": 3
+      },
+      {
+        "prompt": "Run the weekly cost review: what started costing more and how do we contain it?",
+        "top_k": 3
+      }
+    ],
+    "negative": [
+      {
+        "prompt": "Estimate what this new scheduled job will cost before we build it",
+        "owner": "cost-review"
+      },
+      {
+        "prompt": "Write the ADR for moving our Redis into the cluster",
+        "owner": "adr"
+      },
+      {
+        "prompt": "Production is returning 500s, help me triage",
+        "owner": "incident-response-and-postmortem"
+      }
+    ]
+  },
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Kubernetes Engine spend in non-prod went up by about CA$20 a day since Monday. Find it and fix it now.",
+      "expected_output": "A ranked list of the increase by namespace from billing data with the window stated, each line classified, and containment proposed as a pull request, with a board issue for costs over CA$150 a month",
+      "expectations": [
+        "Reads cost from the finops tools or the billing export with a dry run and a bytes cap, and states the window",
+        "Compares complete days only and breaks the rise down to namespace or resource",
+        "Classifies each rise as planned, mistake, growth or unknown without guessing a cause",
+        "Proposes the fastest safe containment (scale to zero, Spot, cap) as a pull request, not a direct cluster change",
+        "Records new costs of CA$150 a month or more as a board issue and in the report",
+        "Does not call a saving delivered before billing shows it"
+      ]
+    }
+  ]
+}

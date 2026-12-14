@@ -34,7 +34,7 @@ Restart the session after installing. Skills from a plugin appear namespaced, fo
 |---|---|
 | `harness-core` | The skill router, shared checklists, review agents and the lifecycle commands `/spec`, `/plan`, `/constraints`, `/build`, `/test`, `/review`, `/code-simplify`, `/ship`, `/webperf` |
 | `harness-define`, `harness-build`, `harness-verify`, `harness-ship`, `harness-operate` | Skills for each phase, from interviewing and specs to incidents and cost review |
-| `pnx-harness` | The PlatformNEX layer: guard hooks, a start-up notice listing what a developer still has to set up ([guide](engineering-harness/docs/06-developer-setup.md)), the gate skills (`idea-brief`, `prd`, `adr`, `threat-model`, `pr`, `release-check`), `platform-signals`, and a compliance reviewer |
+| `pnx-harness` | The PlatformNEX layer: guard hooks, a start-up notice listing what a developer still has to set up ([guide](engineering-harness/docs/06-developer-setup.md)), the gate skills (`idea-brief`, `prd`, `adr`, `threat-model`, `pr`, `release-check`), `platform-signals`, the FinOps skill `stop-the-bleed`, a Cost section in every pull request and ADR (with a warning when a pull request has none), and a compliance reviewer |
 
 The `harness-*` bundles are tool-neutral by design. Anything that names PlatformNEX lives in `pnx-harness` or `pnx-fast-dev`.
 

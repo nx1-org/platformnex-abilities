@@ -42,6 +42,29 @@ bash_case allow 'helm list -n billing-dit1'
 bash_case allow 'gh pr create --fill'
 bash_case allow 'gcloud builds list --project acme-cicd'
 
+# --- FinOps cost-section warning on gh pr create: always allowed (exit 0), warns without a Cost section ---
+warn_case() { # warn_case <warn|quiet> <command>
+  local want="$1" c="$2" out rc
+  out="$(printf '%s' "{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":$(json_escape "$c")}}" | bash "$here/guard-bash.sh" 2>/dev/null)"; rc=$?
+  count=$((count + 1))
+  if [ $rc -eq 0 ] && { { [ "$want" = warn ] && printf '%s' "$out" | grep -q '"systemMessage"'; } || { [ "$want" = quiet ] && [ -z "$out" ]; }; }; then
+    printf 'ok    %-5s %s\n' "$want" "$c"
+  else
+    printf 'FAIL  wanted %s (exit 0), got exit %s, output %s: %s\n' "$want" "$rc" "${out:-none}" "$c"; fail=1
+  fi
+}
+costfile="$(mktemp)"; printf '## Cost\nNo cost change: docs only.\n\n## What and why\n' > "$costfile"
+nocostfile="$(mktemp)"; printf '## What and why\nAdds export.\n' > "$nocostfile"
+warn_case warn  'gh pr create --fill'
+warn_case warn  'gh pr create --title "feat: export" --body "## What and why\nAdds export."'
+warn_case warn  "gh pr create --title x --body-file $nocostfile"
+warn_case quiet 'gh pr create --title "feat: export" --body "## Cost\nNo cost change: same resources.\n## What and why\nAdds export."'
+warn_case quiet "gh pr create --title x --body-file $costfile"
+warn_case quiet "gh pr create --title x -F $costfile"
+warn_case quiet 'echo "gh pr create --fill"'
+warn_case quiet 'gh pr list'
+rm -f "$costfile" "$nocostfile"
+
 # --- git and GitHub ---
 bash_case block 'git push --force origin feat/x'
 bash_case block 'git push -f'

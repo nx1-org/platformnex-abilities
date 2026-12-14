@@ -21,7 +21,7 @@ A pull request is the unit of review. This skill gets a branch to the point wher
 3. Review `git diff main...HEAD` yourself first: leftover debug code, secrets, personal data in fixtures, unrelated changes, missing tests. harness-verify:code-review-and-quality gives the five axes.
 4. If the diff is over about 400 lines, propose how to split it.
 5. If the change touches auth, data handling, the Dockerfile, `cloudbuild.yaml`, the GitOps overlay or dependencies, run the `security-auditor` agent from the harness-core plugin and include its findings.
-6. Write the description using the org pull request template: what and why, how it was tested, risk and rollback, linked issue. Tick the AI-assistance box when it applies. Never put `[skip ci]` in the title or a commit.
+6. Write the description using the org pull request template, with a **Cost** section first (template `cost-section.md` in this skill's directory; rules in the FinOps and cost policy), then what and why, how it was tested, risk and rollback, linked issue. A change with no cost effect says so in one line. Tick the AI-assistance box when it applies. Never put `[skip ci]` in the title or a commit.
 7. Show the description, then run `git push -u origin HEAD` and `gh pr create` when the user confirms.
 8. Tell the user what happens next: the "PlatformNEX review" check needs one approval given in PlatformNEX (approvals on GitHub do not count), and a preview is available with `pnx dev preview` (see `pnx-fast-dev:fast-dev`).
 
@@ -30,6 +30,7 @@ You do not approve or merge.
 ## Verification
 
 - [ ] `make check` passed, with the output seen
-- [ ] The description has all four parts and links the issue
+- [ ] The description starts with a Cost section (or a one-line "no cost change" with the reason)
+- [ ] The description has all four other parts and links the issue
 - [ ] Security findings are included when the change touched a sensitive area
 - [ ] Nothing was pushed or opened without the user's confirmation
