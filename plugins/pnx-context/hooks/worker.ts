@@ -1,5 +1,5 @@
 /**
- * The PlatformNEX worker (`pnx claude run`) this plugin runs while Claude Code is open, with the plugin's own key and
+ * The PlatformNEX worker (`pnx claude run`) this plugin runs while Claude Code is open, with the plugin's sign-in and
  * address, so the development cycles a person starts use their own Claude Code. Pure parts only: the engine side is in
  * register.tsx. It runs quietly: the pane shows one Dev cycles line, and what it does goes to the debug log. pnx itself
  * is installed and kept current by the pnx-fast-dev Ability.

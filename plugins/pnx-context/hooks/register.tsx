@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import { ApiFailure, KEY_REFUSED, byRepo, call, checkAccess, createDraftRelease, forgetToken, mcpCall, recentReleases, releaseDetail, signIn, signinToken, systemHealth, type Cfg, type CheckStep, type SigninCfg } from './api'
+import { ApiFailure, byRepo, call, checkAccess, createDraftRelease, mcpCall, recentReleases, releaseDetail, signIn, signinToken, systemHealth, type Cfg, type CheckStep, type SigninCfg } from './api'
 import {
   ago,
   bar,
@@ -40,12 +40,14 @@ import {
 import { badge, devStatus, logLines, rowOf, visibleJobs } from './devcycle'
 import { POLL_MS, forgetDevCycles, pollDevCycles, pollSoon, readDevCycles } from './devcyclePoll'
 import { OWN_PREFIX, handoffUrl, parseAsk, pickActiveMatch, pushAsk, scrub } from './skills'
-import { ENVIRONMENTS, FIND_CLAUDE, PLUGIN_ID, apiKeysUrl, configureInput, environmentOf, environmentsFor, extractKey, type Environment, type EnvironmentId } from './setup'
+import { ENVIRONMENTS, environmentOf, environmentsFor, type EnvironmentId } from './setup'
 import { LOGIN_START, MIN_PNX_SIGNIN, SIGNED_OUT, countdown, deviceName, endLoginState, isSignedOutLine, lineSplitter, loginArgv, loginView, logoutArgv, nextLoginState, parseLoginLine, pnxProblem, type LoginState } from './signin'
 import { ALREADY_RUNNING_EXIT, FIND_DEVICE, FIND_NEEDS, FIND_PNX, MIN_PNX, MISSING_RETRY_MS, RETRY_MS, WANT_PNX, catalogUrlOf, devCycleSteps, endedNote, isAtLeast, isTakingJobs, lineNote, parseDeviceId, parseFind, parseNeeds, sessionEndAction, wantPnx } from './worker'
 import type { Ask, Asks, CheckGroup, ClaudeCode, Data, Match, Release, RepoView, SigninView, Ui, View } from '../types'
 
 const PANE = 'pnx-context'
+// The plugin store key holding the address last signed in to.
+const SIGNIN_BASE = 'signinBase'
 const TITLE = 'PlatformNEX'
 const TICK_MS = 15_000
 const DETAIL_MS = 120_000
@@ -92,17 +94,8 @@ let connection = 0
 // A forced refresh asked for while another ran (connect, Disconnect, ⟳): it runs as soon as that one ends, unless the
 // connection was dropped meanwhile (that drop's own refresh comes after it).
 let queued: { cfg: Cfg | undefined; at: number } | undefined
-// PlatformNEX refused the key in use at the last refresh: the pane asks for a new one, so dev cycles don't start with
-// it and Claude isn't pointed at the plan tool. Refreshes still sign in, so a key that works again counts again.
+// The sign-in had ended at the last refresh: dev cycles don't start with it and Claude isn't pointed at the plan tool.
 let isRefused = false
-
-const readCfg = (options: Readonly<Record<string, unknown>>): Cfg | undefined => {
-  const base = safeBaseUrl(options['baseUrl'])
-  const key = typeof options['apiKey'] === 'string' ? options['apiKey'].trim() : ''
-
-  // A key that is not a PlatformNEX key counts as not set: the pane asks for one instead of claiming a connection.
-  return base === undefined || !key.startsWith('pnx_') ? undefined : { mode: 'key', base, key }
-}
 
 const failure = (error: unknown): string => (error instanceof ApiFailure ? error.reason : 'something went wrong')
 
@@ -113,23 +106,18 @@ let isStopping = false
 // The device id the running worker took jobs as: what leaving Claude Code marks offline.
 let workerDevice: string | undefined
 let nextWorkerTry = 0
-// The key saved from the pane this session: counts at once, before (or without) the plugin reloading with it. In
-// memory only, never in state; a restart reads the saved settings instead.
+// The signed-in connection. In memory only, never in state; a restart asks pnx again.
 let liveCfg: Cfg | undefined
-// True after Disconnect in the pane: the saved settings stop counting for this session until a key is connected again.
+// True after Disconnect in the pane, so a slow start-up probe does not connect again.
 let isDisconnected = false
 // Set while the pane switches or drops the connection: the stopped worker may start again at once, on the new settings.
 let isRestarting = false
-// What is typed in the terminal's key field, for its connect button: memory only (never state, a file or a log), and
-// emptied once a key is saved, the CONNECTION panel closes or Disconnect runs.
-let draftKey = ''
-
 // The worker runs quietly: the pane shows one Dev cycles line; what it does goes to the debug log (claude --debug).
 const logWorker = ($: EngineInterface, text: string) => $.ui.log(`PlatformNEX dev cycles: ${text}`, { to: 'debug' })
 const setClaudeCode = ($: EngineInterface, status: ClaudeCode['status'], note?: string) => update($, claudeCode, () => ({ status, note }))
 
 /**
- * Starts `pnx claude run --allow-codegen --auto-link` with the plugin's key and address, unless one already runs here
+ * Starts `pnx claude run --allow-codegen --auto-link` at the signed-in address, unless one already runs here
  * or it is too soon to try again. The loop is the child's life; it ends with the child or when this session ends.
  */
 const startWorker = async ($: EngineInterface, cfg: Cfg): Promise<void> => {
@@ -144,7 +132,7 @@ const startWorker = async ($: EngineInterface, cfg: Cfg): Promise<void> => {
       .then(r => parseFind(r.stdout))
       .catch((): { cli?: string; version?: string } => ({}))
     // The connection was dropped (a switch or Disconnect) while pnx was looked up, before there was a worker to stop:
-    // never start it with the old key. The next tick starts it for the connection in use, if any.
+    // never start it with the old sign-in. The next tick starts it for the connection in use, if any.
     if (started !== connection) return
     // pnx is installed and kept current by the pnx-fast-dev Ability; until it is, this waits and tries again.
     if (found.cli === undefined || !isAtLeast(found.version)) {
@@ -157,8 +145,8 @@ const startWorker = async ($: EngineInterface, cfg: Cfg): Promise<void> => {
 
       return
     }
-    // In sign-in mode there is no key: pnx reads the sign-in session itself.
-    const child = $.process.spawn({ argv: ['node', found.cli, 'claude', 'run', '--allow-codegen', '--auto-link'], env: { PNX_CATALOG_URL: catalogUrlOf(cfg.base), ...(cfg.mode === 'key' && { PNX_API_KEY: cfg.key }) } })
+    // pnx reads the sign-in session itself.
+    const child = $.process.spawn({ argv: ['node', found.cli, 'claude', 'run', '--allow-codegen', '--auto-link'], env: { PNX_CATALOG_URL: catalogUrlOf(cfg.base) } })
     const pieces = child[Symbol.asyncIterator]()
     stopWorker = () => void pieces.return?.({ code: null, signal: null })
     let lastError: string | undefined
@@ -373,8 +361,8 @@ const refresh = async ($: EngineInterface, cfg: Cfg | undefined, force: boolean)
       if (found.failed !== undefined) failed = found.failed
       views.push({ ...base, lookup: found.failed !== undefined ? 'error' : (found.matches ?? []).length > 0 ? 'found' : 'none', matches: (found.matches ?? []) as Match[] })
     }
-    // With nothing to look up the key would go untried: sign in (one request, then the token is reused) so the pane
-    // never says Connected for a key PlatformNEX refuses.
+    // With nothing to look up the sign-in would go untried: get a token (then it is reused) so the pane
+    // never says Connected for a sign-in that has ended.
     if (!hasAsked) await signIn($, cfg).catch((error: unknown) => {
       failed = failure(error)
     })
@@ -393,7 +381,7 @@ const refresh = async ($: EngineInterface, cfg: Cfg | undefined, force: boolean)
     if (started !== connection) return
 
     const result: Data = { at: now, status: failed !== undefined && filled.every(v => v.lookup !== 'found') ? 'error' : 'ok', error: failed, repos: filled }
-    isRefused = result.status === 'error' && (result.error === KEY_REFUSED || result.error === SIGNED_OUT)
+    isRefused = result.status === 'error' && result.error === SIGNED_OUT
     await update($, data, () => result)
 
     const active = filled.find(v => v.root === activeRoot)?.matches[0]
@@ -406,61 +394,6 @@ const refresh = async ($: EngineInterface, cfg: Cfg | undefined, force: boolean)
     queued = undefined
     if (next !== undefined && next.at === connection) void refresh($, next.cfg, true)
     else await showRefreshing($)
-  }
-}
-
-const setupNote = ($: EngineInterface, text: string, tone: 'error' | 'info', busy = false) => update($, ui, u => ({ ...u, setupBusy: busy, setupNote: { text, tone } }))
-// One step of connecting that went well, shown with a ✓ under step 2.
-const setupDone = ($: EngineInterface, text: string) => update($, ui, u => ({ ...u, setupDone: [...(u.setupDone ?? []), text] }))
-
-/**
- * Setup from the pane: checks the pasted key with the chosen PlatformNEX, then saves it and the address the way
- * `claude plugin configure --values-stdin` does (the key only on stdin). The key is never kept in state, shown or logged.
- */
-const saveKey = async ($: EngineInterface, pasted: string, env: Environment, previous?: Cfg): Promise<boolean> => {
-  await update($, ui, u => ({ ...u, setupDone: [] }))
-  const key = extractKey(pasted)
-  if (key === undefined) {
-    await setupNote($, "That doesn't look like a PlatformNEX key (it starts with pnx_). Copy it again.", 'error')
-
-    return false
-  }
-  const { base, label } = env
-  await setupNote($, `Checking the key with ${label}…`, 'info', true)
-  try {
-    const accepted = (await checkAccess($, { mode: 'key', base, key })).find(s => s.label === 'key accepted')
-    if (accepted?.ok !== true) {
-      await setupNote($, `${label} didn't accept this key (${accepted?.detail ?? 'could not check'}). Create a new key there and paste it again.`, 'error')
-
-      return false
-    }
-    await setupDone($, `Key accepted by ${label}`)
-    await setupNote($, 'Saving it for this plugin…', 'info', true)
-    const found = await $.process.run(['node', '-e', FIND_CLAUDE], { timeoutMs: 10_000 }).catch(() => undefined)
-    const claude = found?.stdout.trim() || 'claude'
-    const saved = await $.process.run([claude, 'plugin', 'configure', PLUGIN_ID, '--values-stdin'], { stdin: configureInput(key, base), timeoutMs: 30_000 })
-    if (saved.exitCode !== 0) {
-      await setupNote($, `The key works but could not be saved: ${lineNote(saved.stderr || saved.stdout) ?? 'claude plugin configure failed'}`, 'error')
-
-      return false
-    }
-    // Everything counts at once, with no restart: the pane switches to the connected view, Claude gets the plan tool
-    // from the next prompt, and the check that follows starts the dev-cycle connection. A restart reads the saved settings.
-    // Switching from a connection: the old one's dev cycles stop and its data goes before the new one is drawn.
-    const next: Cfg = { mode: 'key', base, key }
-    if (previous !== undefined) await dropConnection($, previous, next)
-    await update($, ui, u => ({ ...u, signin: undefined, signinEmail: undefined, setupBusy: false, setupNote: undefined, connOpen: false, confirmDisconnect: false, check: undefined, setupDone: [...(u.setupDone ?? []), 'Saved for this plugin', 'Connected, opening the component view…'] }))
-    liveCfg = next
-    isDisconnected = false
-    draftKey = ''
-    void refresh($, liveCfg, true).catch(() => undefined)
-    void registerPlanTool($)
-
-    return true
-  } catch (error) {
-    await setupNote($, `Setup didn't finish: ${error instanceof Error ? lineNote(error.message) ?? 'unknown error' : 'unknown error'}`, 'error')
-
-    return false
   }
 }
 
@@ -482,7 +415,7 @@ const findPnx = ($: EngineInterface) =>
 
 /**
  * Sign in from the pane: runs `pnx login --json` (pnx opens the portal's approve page in the browser, code filled in), shows
- * the code while the person signs in and approves there, then connects with the sign-in. The plugin never sees the device code, a refresh token or a key: only pnx's
+ * the code while the person signs in and approves there, then connects with the sign-in. The plugin never sees the device code or a refresh token: only pnx's
  * own events (the short code, the link, who signed in) and, later, short-lived access tokens from `pnx token`.
  */
 const startSignin = async ($: EngineInterface, base: string, previous?: Cfg): Promise<boolean> => {
@@ -496,7 +429,7 @@ const startSignin = async ($: EngineInterface, base: string, previous?: Cfg): Pr
     },
   }
   signinRun = run
-  await update($, ui, u => ({ ...u, setupNote: undefined, setupDone: [], signinEmail: undefined, signin: { phase: 'starting' as const } }))
+  await update($, ui, u => ({ ...u, setupNote: undefined, signinEmail: undefined, signin: { phase: 'starting' as const } }))
   try {
     const found = await findPnx($)
     if (isCancelled) return false
@@ -574,15 +507,16 @@ const startSignin = async ($: EngineInterface, base: string, previous?: Cfg): Pr
     try {
       await signinToken($, next)
     } catch (error) {
-      await showSignin($, { phase: 'failed', message: `Signed in, but it can't be used yet: ${failure(error)}. Try again, or use an API key.` })
+      await showSignin($, { phase: 'failed', message: `Signed in, but it can't be used yet: ${failure(error)}. Try again.` })
 
       return false
     }
     if (previous !== undefined) await dropConnection($, previous, next)
-    await update($, ui, u => ({ ...u, signin: undefined, signinEmail: state.phase === 'approved' ? state.email : undefined, connOpen: false, confirmDisconnect: false, check: undefined, setupNote: undefined, setupDone: undefined }))
+    await update($, ui, u => ({ ...u, signin: undefined, signinEmail: state.phase === 'approved' ? state.email : undefined, connOpen: false, confirmDisconnect: false, check: undefined, setupNote: undefined }))
     liveCfg = next
     isDisconnected = false
-    draftKey = ''
+    // Kept between sessions, so the next start reconnects to the environment signed in to, not only the configured one.
+    await $.store.set(SIGNIN_BASE, base).catch(() => undefined)
     void refresh($, liveCfg, true).catch(() => undefined)
     void registerPlanTool($)
 
@@ -608,30 +542,37 @@ const cancelSignin = async ($: EngineInterface): Promise<void> => {
 }
 
 /**
- * At Claude Code's start with no key saved: a sign-in made earlier (pnx keeps it) connects again by itself. Asks pnx for
- * a token; if there is none (signed out, no pnx, too old) nothing changes and the pane asks as before.
+ * At Claude Code's start: a sign-in made earlier (pnx keeps it) connects again by itself, the environment last signed
+ * in to first, then the configured one. If neither gives a token (signed out, no pnx, too old) the pane asks as before.
  */
-const probeSignin = async ($: EngineInterface, base: string | undefined): Promise<void> => {
-  if (base === undefined || liveCfg !== undefined || isDisconnected || signinRun !== undefined) return
+const probeSignin = async ($: EngineInterface, configured: string | undefined): Promise<void> => {
+  if (liveCfg !== undefined || isDisconnected || signinRun !== undefined) return
   const started = connection
+  const stored = await $.store.get(SIGNIN_BASE).catch(() => undefined)
+  const bases = [...new Set([typeof stored === 'string' ? safeBaseUrl(stored) : undefined, configured])].filter((b): b is string => b !== undefined)
+  if (bases.length === 0) return
   const found = await findPnx($)
   const cli = found.cli
   if (cli === undefined || pnxProblem(found) !== undefined) return
-  const next = signinCfgOf($, base, cli)
-  try {
-    await signinToken($, next)
-  } catch {
+  for (const base of bases) {
+    const next = signinCfgOf($, base, cli)
+    try {
+      await signinToken($, next)
+    } catch {
+      continue
+    }
+    if (started !== connection || liveCfg !== undefined || isDisconnected || signinRun !== undefined) return
+    liveCfg = next
+    void refresh($, liveCfg, true).catch(() => undefined)
+    void registerPlanTool($)
+
     return
   }
-  if (started !== connection || liveCfg !== undefined || isDisconnected || signinRun !== undefined) return
-  liveCfg = next
-  void refresh($, liveCfg, true).catch(() => undefined)
-  void registerPlanTool($)
 }
 
 /** A sign-in connection whose tokens come from pnx; when pnx says the sign-in ended, the pane returns to setup (signinEnded). */
 const signinCfgOf = ($: EngineInterface, base: string, cli: string): SigninCfg => {
-  const cfg: SigninCfg = { mode: 'signin', base, cli, tokens: { onSignedOut: () => void signinEnded($, cfg).catch(() => undefined) } }
+  const cfg: SigninCfg = { base, cli, tokens: { onSignedOut: () => void signinEnded($, cfg).catch(() => undefined) } }
 
   return cfg
 }
@@ -647,8 +588,8 @@ const signinEnded = async ($: EngineInterface, cfg: SigninCfg): Promise<void> =>
   }
   liveCfg = undefined
   isDisconnected = false
-  draftKey = ''
-  await update($, ui, u => ({ ...u, connOpen: false, confirmDisconnect: false, check: undefined, pending: undefined, notice: undefined, signin: undefined, signinEmail: undefined, setupBusy: false, setupDone: undefined, setupNote: { tone: 'error' as const, text: SIGNED_OUT } }))
+  await $.store.delete(SIGNIN_BASE).catch(() => undefined)
+  await update($, ui, u => ({ ...u, connOpen: false, confirmDisconnect: false, check: undefined, pending: undefined, notice: undefined, signin: undefined, signinEmail: undefined, setupNote: { tone: 'error' as const, text: SIGNED_OUT } }))
   await refresh($, undefined, true)
 }
 
@@ -664,13 +605,12 @@ const dropConnection = async ($: EngineInterface, cfg: Cfg, next: Cfg | undefine
     if (device !== undefined) await call($, cfg, 'POST', `/api/catalog/devices/${encodeURIComponent(device)}/offline`, {}).catch(() => undefined)
   }
   // The switch itself, in one step with no wait between: work started before it sees the counter move, and work
-  // started after it already uses the next connection (none, for Disconnect), never the old key under the new count.
+  // started after it already uses the next connection (none, for Disconnect), never the old sign-in under the new count.
   connection += 1
   liveCfg = next
   isDisconnected = next === undefined
   nextWorkerTry = 0
   isRefused = false
-  forgetToken()
   lookups.clear()
   details.clear()
   // Nothing read yet, not "not set up": a switch stays in the connected view until its refresh lands (Disconnect's own
@@ -684,19 +624,15 @@ const dropConnection = async ($: EngineInterface, cfg: Cfg, next: Cfg | undefine
 }
 
 /**
- * The pane's Disconnect: drops the connection, stops using the key in this session and asks the plugin settings to
- * forget it. If they can't, the note says the saved key comes back when Claude Code restarts.
+ * The pane's Disconnect: drops the connection and has pnx end the sign-in (it tells PlatformNEX and deletes what it
+ * saved). If pnx can't, the note says how to do it by hand.
  */
-const disconnect = async ($: EngineInterface, cfg: Cfg | undefined): Promise<void> => {
-  if (cfg !== undefined) await dropConnection($, cfg, undefined)
+const disconnect = async ($: EngineInterface, cfg: Cfg): Promise<void> => {
+  await dropConnection($, cfg, undefined)
   liveCfg = undefined
   isDisconnected = true
-  draftKey = ''
-  // A sign-in is ended by pnx (it tells PlatformNEX and deletes what it saved); a key is cleared from the settings.
-  const signedOut = cfg?.mode === 'signin' ? await $.process.run(logoutArgv(cfg.cli, cfg.base), { timeoutMs: 90_000 }).then(r => isSignedOutLine(r.stdout), () => false) : undefined
-  const found = signedOut === undefined ? await $.process.run(['node', '-e', FIND_CLAUDE], { timeoutMs: 10_000 }).catch(() => undefined) : undefined
-  const claude = found?.stdout.trim() || 'claude'
-  const cleared = signedOut === undefined ? await $.process.run([claude, 'plugin', 'configure', PLUGIN_ID, '--values-stdin'], { stdin: JSON.stringify({ apiKey: '' }), timeoutMs: 30_000 }).catch(() => undefined) : undefined
+  const signedOut = await $.process.run(logoutArgv(cfg.cli, cfg.base), { timeoutMs: 90_000 }).then(r => isSignedOutLine(r.stdout), () => false)
+  if (signedOut) await $.store.delete(SIGNIN_BASE).catch(() => undefined)
   await update($, ui, u => ({
     ...u,
     connOpen: false,
@@ -704,20 +640,12 @@ const disconnect = async ($: EngineInterface, cfg: Cfg | undefined): Promise<voi
     check: undefined,
     pending: undefined,
     notice: undefined,
-    setupBusy: false,
-    setupDone: undefined,
     setupEnv: undefined,
     signin: undefined,
     signinEmail: undefined,
-    setupNote:
-      signedOut === undefined
-        ? {
-            tone: 'info' as const,
-            text: cleared?.exitCode === 0 ? 'Disconnected. Sign in or paste a key to connect again.' : 'Disconnected for this session. The saved key connects again when Claude Code restarts.',
-          }
-        : signedOut
-          ? { tone: 'info' as const, text: 'Signed out. Sign in again, or paste a key.' }
-          : { tone: 'error' as const, text: 'Disconnected for this session, but pnx could not end the sign-in. Run pnx logout in a terminal.' },
+    setupNote: signedOut
+      ? { tone: 'info' as const, text: 'Signed out. Sign in to connect again.' }
+      : { tone: 'error' as const, text: 'Disconnected for this session, but pnx could not end the sign-in. Run pnx logout in a terminal.' },
   }))
   await refresh($, undefined, true)
 }
@@ -769,7 +697,7 @@ const ROUTING =
   'It only plans and creates nothing, so say that. Name a System as system:default/<name>, e.g. system:default/speakupnex. ' +
   'The plan also appears in the PlatformNEX pane. For ordinary coding requests, follow the repository\'s own rules and do not call it.'
 
-// Whether Claude has the plan tool in this session: at start when a key was saved, else once the pane saves one.
+// Whether Claude has the plan tool in this session: once signed in.
 let hasPlanTool = false
 
 /** The model's way to ask PlatformNEX for a change plan. Read-only; the plan is also drawn in the pane. Never throws. */
@@ -805,30 +733,19 @@ const record = async ($: EngineInterface, tool: string, input: unknown, text: st
 
 type Options = Readonly<Record<string, unknown>>
 
-const keyOf = (options: Options): string => (typeof options['apiKey'] === 'string' ? options['apiKey'].trim() : '')
 const urlOf = (options: Options): string => (typeof options['baseUrl'] === 'string' ? options['baseUrl'].trim() : '')
 
-/** What to run to save the key, as plain text for the transcript so it can be copied. Never contains a key. */
+/** How to connect, as plain text for the transcript. */
 const setupText = (options: Options): string => {
   const url = urlOf(options)
 
   return [
     'Set up PlatformNEX (pnx-context)',
     '',
-    `Easiest: open the pane (/pnx-context) and press Sign in (needs pnx ${MIN_PNX_SIGNIN} or newer). Or use an API key:`,
+    `1. Open the pane (/pnx-context), pick your environment and press Sign in (needs pnx ${MIN_PNX_SIGNIN} or newer).`,
+    '2. Approve the sign-in on the PlatformNEX page that opens. The pane connects by itself.',
     '',
-    `1. Create a personal API key in the portal: user menu, API keys${safeBaseUrl(url) === undefined ? '' : ` (${safeBaseUrl(url)}/account/api-keys)`}.`,
-    '   It starts with pnx_. Do not paste it into chat or a file.',
-    '',
-    '2. Save it. In your own terminal, this keeps the key out of your shell history:',
-    '',
-    `   read -rs K && printf '{"apiKey":"%s"}' "$K" | claude plugin configure pnx-context@platformnex-abilities --values-stdin; unset K`,
-    '',
-    '   Or inside Claude Code: /plugin configure pnx-context@platformnex-abilities',
-    '',
-    '3. Restart Claude Code, then run /pnx-context check.',
-    '',
-    url === '' ? 'Portal address: not set (add "baseUrl" to the same JSON).' : `Portal address: ${url}. To use another, add "baseUrl" to the same JSON.`,
+    `For another PlatformNEX address, set "baseUrl" with /plugin configure pnx-context@platformnex-abilities.${url === '' ? '' : ` Set now: ${url}`}`,
   ].join('\n')
 }
 
@@ -840,49 +757,36 @@ const formatSteps = (steps: CheckStep[]): string =>
     ])
     .join('\n')
 
-/** `/pnx-context check`: each step in order, with what to do about the first one that fails. The key is never shown. */
+/** `/pnx-context check`: each step in order, with what to do about the first one that fails. No token is ever shown. */
 const checkText = async ($: EngineInterface, options: Options): Promise<string> => {
   const r = await checkResult($, options)
-  const all = [...r.key, ...r.lookup]
+  const all = [...r.signin, ...r.lookup]
   const summary = ['PlatformNEX check', '', formatSteps(all), '', r.isReady ? 'Ready. Open the pane with /pnx-context.' : 'Not ready yet: fix the first ✗ above, then run /pnx-context check again.']
 
   return (r.dev === undefined ? summary : [...summary, '', 'Dev cycles', formatSteps(r.dev), ...(r.isRetrying ? ['  · connecting now'] : [])]).join('\n')
 }
 
-/** The check's steps in three groups (the key, the lookup route, dev cycles), for the text above and the pane's CHECK. */
-type CheckResult = { key: CheckStep[]; lookup: CheckStep[]; dev?: CheckStep[]; isReady: boolean; isRetrying: boolean; keyGroup?: string }
+/** The check's steps in three groups (the sign-in, the lookup route, dev cycles), for the text above and the pane's CHECK. */
+type CheckResult = { signin: CheckStep[]; lookup: CheckStep[]; dev?: CheckStep[]; isReady: boolean; isRetrying: boolean }
 
 const checkResult = async ($: EngineInterface, options: Options): Promise<CheckResult> => {
-  // Connected by sign-in: no URL or key to check, only whether the sign-in works and the lookup answers.
   const live = liveCfg
-  if (live?.mode === 'signin') {
-    const rest = await checkAccess($, live)
-    const result = { key: rest.filter(s => s.label !== 'lookup route'), lookup: rest.filter(s => s.label === 'lookup route'), isReady: rest.every(s => s.ok === true), isRetrying: false, keyGroup: 'sign-in' }
-    if (!result.isReady) return result
-    const dev = await devCycleCheck($, live, options['devCycles'] === 'off')
+  if (live === undefined) {
+    const url = urlOf(options)
+    const signin: CheckStep[] = [
+      // A configured address that can't be used is dropped, so say so rather than only showing the built-in ones.
+      ...(url !== '' && safeBaseUrl(url) === undefined ? [{ label: 'URL is https', ok: false, detail: 'it must look like https://host, with no path', fix: 'fix "baseUrl" with /plugin configure pnx-context@platformnex-abilities' }] : []),
+      { label: 'signed in', ok: false, detail: 'not signed in', fix: 'open the pane (/pnx-context) and press Sign in' },
+    ]
 
-    return { ...result, dev: dev.steps, isRetrying: dev.isRetrying }
+    return { signin, lookup: [{ label: 'lookup route', ok: undefined, detail: 'skipped until you sign in' }], isReady: false, isRetrying: false }
   }
-  const url = urlOf(options)
-  const key = keyOf(options)
-  const base = safeBaseUrl(url)
-  const steps: CheckStep[] = [
-    { label: 'URL set', ok: url !== '', detail: url === '' ? 'not set' : url, fix: url === '' ? 'run /pnx-context setup' : undefined },
-    { label: 'URL is https', ok: url === '' ? undefined : base !== undefined, detail: base !== undefined ? 'yes' : url === '' ? 'skipped' : 'it must look like https://host, with no path', fix: url !== '' && base === undefined ? 'run /pnx-context setup' : undefined },
-    { label: 'API key set', ok: key !== '', detail: key === '' ? 'not set' : '(hidden)', fix: key === '' ? 'run /pnx-context setup' : undefined },
-    { label: 'key format', ok: key === '' ? undefined : key.startsWith('pnx_'), detail: key === '' ? 'skipped' : key.startsWith('pnx_') ? 'looks right' : 'a personal key starts with pnx_', fix: key !== '' && !key.startsWith('pnx_') ? 'create a key in the portal (user menu, API keys)' : undefined },
-  ]
-  const cfg = readCfg(options)
-  const stop = steps.some(s => s.ok === false)
-  const rest = stop || cfg === undefined ? [{ label: 'key accepted', ok: undefined, detail: 'skipped until the steps above pass' } as CheckStep, { label: 'lookup route', ok: undefined, detail: 'skipped' } as CheckStep] : await checkAccess($, cfg)
-  const all = [...steps, ...rest]
-  const isReady = all.every(s => s.ok === true)
-  const keySteps = [...steps, ...rest.filter(s => s.label !== 'lookup route')]
-  const lookup = rest.filter(s => s.label === 'lookup route')
-  if (cfg === undefined || !isReady) return { key: keySteps, lookup, isReady, isRetrying: false }
-  const dev = await devCycleCheck($, cfg, options['devCycles'] === 'off')
+  const rest = await checkAccess($, live)
+  const result = { signin: rest.filter(s => s.label !== 'lookup route'), lookup: rest.filter(s => s.label === 'lookup route'), isReady: rest.every(s => s.ok === true), isRetrying: false }
+  if (!result.isReady) return result
+  const dev = await devCycleCheck($, live, options['devCycles'] === 'off')
 
-  return { key: keySteps, lookup, dev: dev.steps, isReady, isRetrying: dev.isRetrying }
+  return { ...result, dev: dev.steps, isRetrying: dev.isRetrying }
 }
 
 /** The check's Dev cycles part: what the worker needs and what is missing. When it is offline, it also tries again now. */
@@ -904,13 +808,13 @@ const devCycleCheck = async ($: EngineInterface, cfg: Cfg, isOff: boolean): Prom
   return { steps: devCycleSteps({ isOff, status: cc.status, note: cc.note, needs, pnx }), isRetrying: true }
 }
 
-/** The pane's Check button: the same steps as /pnx-context check, kept for the pane to show (never the key). */
+/** The pane's Check button: the same steps as /pnx-context check, kept for the pane to show. */
 const runCheck = async ($: EngineInterface, options: Options): Promise<void> => {
   const started = connection
   await update($, ui, u => ({ ...u, check: { groups: [], isReady: false, isChecking: true } }))
   try {
     const r = await checkResult($, options)
-    const groups = [{ name: r.keyGroup ?? 'key', steps: r.key }, { name: 'lookup', steps: r.lookup }, ...(r.dev === undefined ? [] : [{ name: 'dev cycles', steps: r.dev }])]
+    const groups = [{ name: 'sign-in', steps: r.signin }, { name: 'lookup', steps: r.lookup }, ...(r.dev === undefined ? [] : [{ name: 'dev cycles', steps: r.dev }])]
     // A check of a connection dropped meanwhile is not this one's: the pane shows none rather than that.
     await update($, ui, u => ({ ...u, check: started === connection ? { groups, isReady: r.isReady } : undefined }))
   } catch {
@@ -952,14 +856,10 @@ async function serve($: EngineInterface, cfg: Cfg | undefined, name: string, arg
 }
 
 export const register: Register = (on, options) => {
-  const fromOptions = readCfg(options)
-  // The key connected from the pane this session (it wins: it may be a switch away from the saved one), else the saved
-  // settings; nothing after Disconnect.
-  const activeCfg = (): Cfg | undefined => (isDisconnected ? undefined : liveCfg ?? fromOptions)
-  // The worker runs once the key and address are set, unless the person turned it off.
+  // The signed-in connection; nothing before a sign-in or after Disconnect.
+  const activeCfg = (): Cfg | undefined => liveCfg
+  // The worker runs once signed in, unless the person turned it off.
   const activeWorkerCfg = (): Cfg | undefined => (options['devCycles'] === 'off' || isRefused ? undefined : activeCfg())
-  // What the check reads: the same connection the pane uses.
-  const checkOptions = (): Options => (liveCfg !== undefined ? { ...options, apiKey: liveCfg.mode === 'key' ? liveCfg.key : '', baseUrl: liveCfg.base } : isDisconnected ? { ...options, apiKey: '' } : options)
 
   // Leaving Claude Code stops the worker and tells PlatformNEX at once (/clear and /resume keep Claude Code, and it).
   // One request from here, not a pnx command: it fits session.end's short budget, and on Windows the stopped worker
@@ -988,8 +888,8 @@ export const register: Register = (on, options) => {
     if (activeCfg() !== undefined) void registerPlanTool($)
     void refresh($, activeCfg(), true).catch(() => undefined)
     keepWorker($, activeWorkerCfg())
-    // No key saved: a sign-in made earlier (pnx keeps it) connects again by itself.
-    if (fromOptions === undefined) void probeSignin($, safeBaseUrl(options['baseUrl'])).catch(() => undefined)
+    // A sign-in made earlier (pnx keeps it) connects again by itself.
+    void probeSignin($, safeBaseUrl(options['baseUrl'])).catch(() => undefined)
     $.clock.every(TICK_MS, () => {
       void refresh($, activeCfg(), false).catch(() => undefined)
       keepWorker($, activeWorkerCfg())
@@ -1008,7 +908,7 @@ export const register: Register = (on, options) => {
     const word = e.args.trim()
     const cfg = activeCfg()
     if (word === 'setup') return { text: setupText(options) }
-    if (word === 'check') return { text: await checkText($, checkOptions()) }
+    if (word === 'check') return { text: await checkText($, options) }
     await $.ui.open({ id: PANE, title: TITLE })
     void refresh($, cfg, e.args.trim() === 'refresh').catch(() => undefined)
 
@@ -1018,7 +918,7 @@ export const register: Register = (on, options) => {
   // Tells the model when to use the plan tool, once configured.
   on('prompt.compose', async ($, e, next) => {
     const composed = await next(e)
-    // Only once Claude has the plan tool, and not after Disconnect or while the key is refused.
+    // Only once Claude has the plan tool, and not after Disconnect or once the sign-in has ended.
     if (!hasPlanTool || activeCfg() === undefined || isRefused) return composed
 
     return { sections: [...composed.sections, { id: 'pnx-context-routing', text: ROUTING, scope: 'session' as const }] }
@@ -1051,12 +951,12 @@ export const register: Register = (on, options) => {
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const { Box, Text, Button, Link, Input } = $.ui.resolve(e)
+    const { Box, Text, Button, Link } = $.ui.resolve(e)
     // The terminal draws a Button's hotkey itself (`k: check`) and a link's address under its label; elsewhere neither
     // is drawn, so the hotkey goes in the label and a link keeps a short label.
     const isTerminal = e.surface === 'terminal'
     const lead = (key: string, label: string): string => (isTerminal ? label : `${key} ${label}`)
-    // The saved settings, or the key just saved from this pane.
+    // The signed-in connection, if any.
     const cfg = activeCfg()
     const d = await read($, data)
     const u = await read($, ui)
@@ -1069,7 +969,7 @@ export const register: Register = (on, options) => {
     const now = await $.clock.now()
     const act = (run: () => Promise<unknown>) => () => void run().catch(() => undefined)
     const rule = <Text dimColor>{'─'.repeat(Math.max(10, columns))}</Text>
-    // The Check: one summary line (✓ key  ✓ lookup  ✗ dev cycles), then only what failed, each with its fix. The full
+    // The Check: one summary line (✓ sign-in  ✓ lookup  ✗ dev cycles), then only what failed, each with its fix. The full
     // step-by-step list stays in /pnx-context check.
     const groupMark = (g: CheckGroup): '✓' | '✗' | '·' => (g.steps.some(s => s.ok === false) ? '✗' : g.steps.length > 0 && g.steps.every(s => s.ok === true) ? '✓' : '·')
     const checkState = (c: NonNullable<Ui['check']>): { text: string; tone: string } =>
@@ -1138,23 +1038,25 @@ export const register: Register = (on, options) => {
 
     // The built-in environments, plus the address in the plugin's settings when it is another one.
     const offered = environmentsFor(safeBaseUrl(urlOf(options)))
-    // Pick an environment, open its API keys page, paste a key and connect: the first setup, and a switch from the
-    // connection in use (`previous`), which stays as it is unless the new key is accepted and saved.
-    const setupForm = (env: EnvironmentId, previous: Cfg | undefined, why?: string) => {
+    // Pick an environment and sign in: the first setup, and a switch from the connection in use (`previous`), which
+    // stays as it is unless the new sign-in works.
+    const setupForm = (env: EnvironmentId, previous: Cfg | undefined) => {
       const chosen = offered.find(e => e.id === env) ?? offered[0]!
-      // What the person did here last wins; else why the saved key does not connect.
-      const note = u.setupNote ?? (why === undefined ? undefined : { text: why, tone: 'error' as const })
-      // Enter in the field and the connect button both land here; once connected the check runs by itself. draftKey is
-      // kept: after a failed try the field still shows the key, so connect can be pressed again.
-      const connect = (value: string) => {
-        if (u.setupBusy === true || value.trim() === '') return
-        void saveKey($, value, chosen, previous).then(isSaved => (isSaved ? runCheck($, checkOptions()) : undefined)).catch(() => undefined)
-      }
-      const connectLabel = u.setupBusy === true ? 'checking…' : 'connect'
+      const note = u.setupNote
       const s = u.signin
-      const startSigninNow = () => void startSignin($, chosen.base, previous).then(isSaved => (isSaved ? runCheck($, checkOptions()) : undefined)).catch(() => undefined)
-      const signinBlock = (
+      const startSigninNow = () => void startSignin($, chosen.base, previous).then(isSaved => (isSaved ? runCheck($, options) : undefined)).catch(() => undefined)
+
+      return (
         <Box flexDirection="column">
+          <Box flexDirection="row" gap={1} flexWrap="wrap">
+            <Text dimColor>Environment:</Text>
+            {offered.map(e => (
+              <Button key={`env-${e.id}`} {...(e.id === env ? {} : { plain: true as const })} onPress={act(() => update($, ui, x => ({ ...x, setupEnv: e.id, setupNote: undefined })))}>
+                {`${e.id === env ? '●' : '○'} ${e.label}`}
+              </Button>
+            ))}
+          </Box>
+          <Text> </Text>
           {(s === undefined || s.phase === 'failed') && (
             <Box flexDirection="row" gap={1} alignItems="center">
               <Button key="signin-start" variant="primary" onPress={startSigninNow}>
@@ -1194,114 +1096,33 @@ export const register: Register = (on, options) => {
               </Box>
             </Box>
           )}
-          <Text> </Text>
-          <Text dimColor>Or use an API key</Text>
-        </Box>
-      )
-
-      return (
-        <Box flexDirection="column">
-          <Box flexDirection="row" gap={1} flexWrap="wrap">
-            <Text dimColor>Environment:</Text>
-            {offered.map(e => (
-              <Button key={`env-${e.id}`} {...(e.id === env ? {} : { plain: true as const })} onPress={act(() => update($, ui, x => ({ ...x, setupEnv: e.id, setupNote: undefined, setupDone: undefined })))}>
-                {`${e.id === env ? '●' : '○'} ${e.label}`}
-              </Button>
-            ))}
-          </Box>
-          <Text> </Text>
-          {signinBlock}
-          <Text>1  Create an API key</Text>
-          <Box flexDirection="row">
-            <Text>{'   '}</Text>
-            {isTerminal ? (
-              // The address once, dim so it reads as secondary. A Link can't be dimmed, so it is plain text here: most
-              // terminals (VS Code's, Windows Terminal) still make an address clickable themselves.
-              <Text dimColor>{apiKeysUrl(chosen.base)}</Text>
-            ) : (
-              <Link href={apiKeysUrl(chosen.base)}>{`↗ open API keys (${chosen.label})`}</Link>
-            )}
-          </Box>
-          <Text> </Text>
-          <Text>2  Paste it here and press connect</Text>
-          {isTerminal ? (
-            // The terminal draws a bare line for a field and no button for its submit: a box around it, and a real
-            // connect button (it inverts under the pointer) beside it.
-            <Box flexDirection="row" alignItems="center">
-              {/* The label outside the box, so only the key is inside it. The field has no label of its own: even a blank
-                  one is drawn with a colon. */}
-              <Text>{'   API key  '}</Text>
-              <Box borderStyle="round" paddingX={1}>
-                <Input
-                  key="setup-key"
-                  placeholder="pnx_…"
-                  value=""
-                  submitLabel={connectLabel}
-                  onInput={value => {
-                    draftKey = value
-                  }}
-                  onSubmit={value => connect(value)}
-                />
-              </Box>
-              <Text> </Text>
-              <Button key="setup-connect" variant="primary" onPress={() => connect(draftKey)}>
-                {connectLabel}
-              </Button>
-            </Box>
-          ) : (
-            <Input
-              key="setup-key"
-              label="   API key"
-              placeholder="pnx_…"
-              value=""
-              submitLabel={connectLabel}
-              onSubmit={value => connect(value)}
-            />
-          )}
-          {(u.setupDone ?? []).map((text, n) => (
-            <Text key={`setup-done-${n}`} color="success">
-              {cap(`   ✓ ${text}`, inner)}
-            </Text>
-          ))}
           {note !== undefined && (
             <Text color={note.tone === 'error' ? 'error' : undefined} dimColor={note.tone === 'info'}>
-              {cap(`   ${note.tone === 'error' ? '✗' : '·'} ${note.text}`, inner * 3)}
+              {cap(`${note.tone === 'error' ? '✗' : '·'} ${note.text}`, inner * 3)}
             </Text>
           )}
-          <Text> </Text>
-          <Text dimColor>Saved for this plugin only, never sent to the chat.</Text>
         </Box>
       )
     }
 
     const labelOf = (base: string): string => ENVIRONMENTS.find(x => x.base === base)?.label ?? base.replace(/^https:\/\//, '')
-    // A saved key that is not a PlatformNEX key counts as not set (readCfg); say so rather than just asking for one.
-    const savedKey = keyOf(options)
-    const isSavedKeyMalformed = cfg === undefined && !isDisconnected && savedKey !== '' && !savedKey.startsWith('pnx_')
-    // PlatformNEX refused the key in use (revoked or expired): that is no connection, so the pane asks for a new key.
-    const isKeyRefused = cfg !== undefined && d.status === 'error' && d.error === KEY_REFUSED
 
-    if (d.status === 'unconfigured' || cfg === undefined || isKeyRefused) {
-      // The environment picked here, else the key's or the saved address's, else production.
+    if (d.status === 'unconfigured' || cfg === undefined) {
+      // The environment picked here, else the signed-in or configured address's, else production.
       const env: EnvironmentId = u.setupEnv ?? environmentOf(cfg?.base ?? safeBaseUrl(urlOf(options)), offered) ?? 'prod'
-      const why = isKeyRefused
-        ? `Your API key no longer works on ${labelOf(cfg.base)} (expired or revoked). Create a new one and paste it here.`
-        : isSavedKeyMalformed
-          ? "The saved API key isn't a PlatformNEX key (it starts with pnx_). Paste a new one."
-          : undefined
 
       return panel(
         'SET UP PLATFORMNEX',
         'warning',
         undefined,
         <Box flexDirection="column">
-          {setupForm(env, isKeyRefused ? cfg : undefined, why)}
+          {setupForm(env, undefined)}
           <Text dimColor>Closed this panel? Reopen it with /pnx-context.</Text>
         </Box>,
       )
     }
 
-    // Which PlatformNEX the key in use is for.
+    // Which PlatformNEX the sign-in is for.
     const envLabel = labelOf(cfg.base)
     const roots = d.repos.map(r => r.root)
     const cwdRoot = d.repos.length === 0 ? undefined : rootContaining(await $.session.cwd(), roots)
@@ -1637,10 +1458,8 @@ export const register: Register = (on, options) => {
               dimColor={u.isRefreshing === true}
               hotkey="r"
               onPress={act(async () => {
-                // A fresh connection: sign in again with the key (a refused one goes back to setup) and read everything
-                // again. Dev cycles that are not running start again now, with what they need looked up afresh (after
+                // A fresh read of everything (an ended sign-in goes back to setup). Dev cycles that are not running start again now, with what they need looked up afresh (after
                 // installing pnx or gh, say), not at the next retry. Running ones are left alone: a job may be under way.
-                forgetToken()
                 pollSoon()
                 if (stopWorker === undefined && activeWorkerCfg() !== undefined) {
                   nextWorkerTry = 0
@@ -1658,7 +1477,7 @@ export const register: Register = (on, options) => {
               hotkey="k"
               onPress={act(async () => {
                 await update($, ui, x => ({ ...x, connOpen: false, confirmDisconnect: false }))
-                await runCheck($, checkOptions())
+                await runCheck($, options)
               })}
             >
               ✓
@@ -1668,7 +1487,7 @@ export const register: Register = (on, options) => {
                 key="conn-open"
                 plain
                 hotkey="s"
-                onPress={act(() => update($, ui, x => ({ ...x, connOpen: true, confirmDisconnect: false, check: undefined, setupEnv: undefined, setupNote: undefined, setupDone: undefined })))}
+                onPress={act(() => update($, ui, x => ({ ...x, connOpen: true, confirmDisconnect: false, check: undefined, setupEnv: undefined, setupNote: undefined })))}
               >
                 ⚙
               </Button>
@@ -1676,7 +1495,7 @@ export const register: Register = (on, options) => {
           </Box>
         </Box>
         <Text dimColor size="caption">{cap(`connected to ${envLabel}`, columns)}</Text>
-        {cfg.mode === 'signin' && <Text dimColor size="caption">{cap(u.signinEmail === undefined ? 'connected via sign-in' : `connected as ${u.signinEmail} via sign-in`, columns * 2)}</Text>}
+        <Text dimColor size="caption">{cap(u.signinEmail === undefined ? 'connected via sign-in' : `connected as ${u.signinEmail} via sign-in`, columns * 2)}</Text>
         {/* One card: the repository (bold), its branch (dim), how many repositories and how fresh, and the buttons that
             switch component or repository, all inside it. */}
         <Box flexDirection="column" borderStyle="round" borderDimColor paddingX={1} marginY={1}>
@@ -1723,7 +1542,7 @@ export const register: Register = (on, options) => {
         {options['devCycles'] !== 'off' && cc.status === 'offline' && <Text color="warning">{cap(`○ Dev cycles offline · ${isTerminal ? 'k' : 'press k'} to see why`, columns * 2)}</Text>}
         {current?.detailNote !== undefined && <Text dimColor>{cap(current.detailNote, columns * 2)}</Text>}
         {active !== undefined && active.matches.length > MAX_MATCHES && <Text dimColor>+{active.matches.length - MAX_MATCHES} more components in this repository</Text>}
-        {/* Change the connection: another environment or key, or Disconnect. The one in use stays until a new key connects. */}
+        {/* Change the connection: another environment, or Disconnect. The one in use stays until a new sign-in works. */}
         {u.connOpen === true && (
           <Box flexDirection="column">
             {panel(
@@ -1733,11 +1552,7 @@ export const register: Register = (on, options) => {
                 key="conn-close"
                 plain
                 hotkey="q"
-                onPress={act(() => {
-                  draftKey = ''
-
-                  return update($, ui, x => ({ ...x, connOpen: false, confirmDisconnect: false, setupEnv: undefined, setupNote: undefined, setupDone: undefined }))
-                })}
+                onPress={act(() => update($, ui, x => ({ ...x, connOpen: false, confirmDisconnect: false, setupEnv: undefined, setupNote: undefined })))}
               >
                 {lead('q', 'close')}
               </Button>,
@@ -1747,7 +1562,7 @@ export const register: Register = (on, options) => {
                 {u.confirmDisconnect === true ? (
                   <Box flexDirection="column">
                     <Text color="warning">{cap(`Disconnect from ${envLabel}?`, inner)}</Text>
-                    <Text dimColor>{cap(cfg.mode === 'signin' ? 'Dev cycles stop, pnx signs out on this machine and the pane goes back to setup.' : 'Dev cycles stop and the pane goes back to setup.', inner * 2)}</Text>
+                    <Text dimColor>{cap('Dev cycles stop, pnx signs out on this machine and the pane goes back to setup.', inner * 2)}</Text>
                     <Box flexDirection="row" gap={1}>
                       <Button key="disconnect-yes" variant="primary" onPress={act(() => disconnect($, cfg))}>
                         Yes, disconnect

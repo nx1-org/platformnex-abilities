@@ -123,15 +123,15 @@ test('counts the time left, and the pane view holds only what the person sees', 
   expect(loginView({ phase: 'failed', code: 'off' }, 5)).toEqual({ phase: 'failed', message: failedMessage('off') })
 })
 
-test('every failure has fixed text that offers the API key, and none repeats what pnx printed', () => {
-  expect(failedMessage('off')).toBe('Sign in is not available here yet. Use an API key.')
+test('every failure has fixed text that says what to do, never mentions an API key, and never repeats what pnx printed', () => {
+  expect(failedMessage('off')).toBe('Sign in is not turned on for this environment. Pick another one, or ask a PlatformNEX admin.')
   expect(failedMessage('denied')).toMatch(/denied/)
-  for (const c of ['denied', 'expired', 'off', 'proof', 'network', 'store', 'unknown', 'link', 'stopped'] as const) expect(failedMessage(c)).toMatch(/API key|Sign in again|Try again/)
+  for (const c of ['denied', 'expired', 'off', 'proof', 'network', 'store', 'unknown', 'link', 'stopped'] as const) expect(failedMessage(c)).not.toMatch(/API key/)
 })
 
 test('says why sign in cannot start when pnx is missing or too old, and never falls back silently', () => {
-  expect(pnxProblem({})).toMatch(/not installed.*API key/)
-  expect(pnxProblem({ cli: '/p/cli.js', version: '0.1.18' })).toMatch(/0\.1\.20 or newer \(this is 0\.1\.18\).*API key/)
+  expect(pnxProblem({})).toMatch(/not installed/)
+  expect(pnxProblem({ cli: '/p/cli.js', version: '0.1.18' })).toMatch(/0\.1\.20 or newer \(this is 0\.1\.18\)/)
   expect(pnxProblem({ cli: '/p/cli.js', version: undefined })).toMatch(/this is unknown/)
   expect(pnxProblem({ cli: '/p/cli.js', version: '0.1.20' })).toBeUndefined()
 })
@@ -147,7 +147,7 @@ test('says what to fix when pnx-fast-dev could not get pnx', () => {
   expect(say({ node: '18.0.0' })).toMatch(/Node\.js 20 or newer \(this is 18\.0\.0\)/)
   expect(say({ released: '0.1.19' })).toMatch(/isn't released yet/)
   expect(say({ fastDevRan: false })).toMatch(/pnx-fast-dev is on/)
-  expect(say({})).toMatch(/next start.*API key/)
+  expect(say({})).toMatch(/next start/)
 })
 
 test('asks pnx-fast-dev for the pnx that sign in needs', () => {

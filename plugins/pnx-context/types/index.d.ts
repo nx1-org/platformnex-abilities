@@ -106,7 +106,7 @@ export type Asks = { items: Ask[] }
 /** One step of a Check: ok is undefined for one skipped or only informative. */
 export type CheckLine = { label: string; ok?: boolean; detail: string; fix?: string }
 
-/** A Check's steps for one thing: the key, the lookup route or dev cycles. */
+/** A Check's steps for one thing: the sign-in, the lookup route or dev cycles. */
 export type CheckGroup = { name: string; steps: CheckLine[] }
 
 /**
@@ -145,22 +145,19 @@ export type Ui = {
   pending?: { entityRef: string; environmentId: number; environmentName: string; branch: string; head?: string }
   /** The result of the last action, one line plus an optional link. */
   notice?: { text: string; url?: string; title?: string; tone?: 'success' | 'error' }
-  /** Setup in the pane: the environment picked (prod, dit2), whether a key is being checked, and the last result. Never the key. */
+  /** Setup in the pane: the environment picked and the last result. */
   setupEnv?: 'prod' | 'dit2' | 'own'
-  setupBusy?: boolean
   setupNote?: { text: string; tone: 'error' | 'info' }
-  /** The steps of connecting that went well (key accepted, saved, connected), shown with a ✓. */
-  setupDone?: string[]
   /**
-   * The last Check, until dismissed: its steps in groups (key, lookup, dev cycles), never the key. isChecking while it
+   * The last Check, until dismissed: its steps in groups (sign-in, lookup, dev cycles), never a token. isChecking while it
    * runs, note when it could not run.
    */
   check?: { groups: CheckGroup[]; isReady: boolean; isChecking?: boolean; note?: string }
   /** The sign-in in progress, or why the last one failed. */
   signin?: SigninView
-  /** Who is signed in through the sign-in option (from pnx's own answer); none for a key, or after a restart. */
+  /** Who is signed in (from pnx's own answer); none after a restart. */
   signinEmail?: string
-  /** True while the CONNECTION panel is open (s): switch environment or key, or disconnect. */
+  /** True while the CONNECTION panel is open (s): switch environment or disconnect. */
   connOpen?: boolean
   /** True while Disconnect waits for the person's yes. */
   confirmDisconnect?: boolean

@@ -135,15 +135,15 @@ export function countdown(expiresAt: number, now: number): string {
 }
 
 const FAILED_TEXT: Record<LoginErrorCode | 'link' | 'stopped', string> = {
-  denied: 'Sign-in was denied in the portal. Sign in again, or use an API key.',
+  denied: 'Sign-in was denied in the portal. Sign in again.',
   expired: 'The code ran out before it was approved. Sign in again.',
-  off: 'Sign in is not available here yet. Use an API key.',
-  proof: 'pnx could not prove this sign-in is yours. Update pnx and try again, or use an API key.',
-  network: "Can't reach PlatformNEX (check your internet or VPN). Try again, or use an API key.",
-  store: "pnx can't keep a sign-in on this machine (its secure credential store is not available). Use an API key.",
-  unknown: 'Sign-in did not finish. Try again, or use an API key.',
-  link: 'pnx gave a link that is not this PlatformNEX, so it was not shown. Try again, or use an API key.',
-  stopped: 'Sign-in stopped before it finished. Try again, or use an API key.',
+  off: 'Sign in is not turned on for this environment. Pick another one, or ask a PlatformNEX admin.',
+  proof: 'pnx could not prove this sign-in is yours. Update pnx and try again.',
+  network: "Can't reach PlatformNEX (check your internet or VPN), then try again.",
+  store: "pnx can't keep a sign-in on this machine (its secure credential store is not available).",
+  unknown: 'Sign-in did not finish. Try again.',
+  link: 'pnx gave a link that is not this PlatformNEX, so it was not shown. Try again.',
+  stopped: 'Sign-in stopped before it finished. Try again.',
 }
 
 /** What to tell the person when a sign-in failed. Fixed text: nothing pnx printed is shown. */
@@ -177,7 +177,7 @@ export function pnxProblem(found: { cli?: string; version?: string }, needs?: Ne
   if (found.cli !== undefined && isAtLeast(found.version, MIN_PNX_SIGNIN)) return undefined
   const what = found.cli === undefined ? 'Sign in needs pnx, and it is not installed.' : `Sign in needs pnx ${MIN_PNX_SIGNIN} or newer (this is ${found.version ?? 'unknown'}).`
 
-  return `${what} ${pnxNextStep(needs)} Or use an API key.`
+  return `${what} ${pnxNextStep(needs)}`
 }
 
 /** What the person's machine is called, for the sign-in list in the portal: short, one line. */

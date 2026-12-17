@@ -19,43 +19,28 @@ The buttons that put text into the chat send nothing to PlatformNEX. Text that c
 
 ## Set up (once per person)
 
-Connect in one of two ways. Both act as you, so keep the connection private.
+You connect by signing in with your PlatformNEX account. The connection acts as you, so keep it private.
 
-**Sign in** (the default): pick the environment, then press **Sign in** in the pane. pnx opens the portal in your browser (the code is already filled in): sign in there if asked, check that the code matches the one in the pane, and press **Approve**. If the page does not open, the pane has a link (**copy link** helps). The pane then says `connected as <your email> via sign-in`. **Cancel** ends it at any time. The code runs out after 10 minutes (the pane counts down).
+**Sign in:** pick the environment in the pane (Production or dit2), then press **Sign in**. pnx opens the portal in your browser (the code is already filled in): sign in there if asked, check that the code matches the one in the pane, and press **Approve**. If the page does not open, the pane has a link (**copy link** helps). The pane then says `connected as <your email> via sign-in` and runs the check, whose result stays in the pane until `q` closes it. **Cancel** ends it at any time. The code runs out after 10 minutes (the pane counts down).
 
-- **Needs pnx 0.1.20 or newer** (the pnx-fast-dev Ability installs and updates it, and is installed with this one), and the server must have sign-in turned on. If either is missing the pane says why (for example, your Google account can't download pnx) and leaves the API key option below it; it never switches by itself.
-- **Another environment:** if the `baseUrl` option is set to an address other than Production or dit2, the pane offers it as a third choice.
-- **The plugin never holds your password, an API key or a long-lived token.** pnx does the sign-in and keeps what it needs in your operating system's credential store (it refuses to sign in if there is none). The plugin only asks pnx for a short-lived access token (`pnx token`), keeps it in memory and asks again a minute before it ends. Nothing about the sign-in is written to the pane's saved state, a file or a log.
-- **A session is limited.** A token lasts 10 minutes and a session at most 12 hours; it ends sooner when you sign out of the portal, end it in Account, Sessions, or leave it idle for 2 hours. The pane then goes back to setup and says "Your sign-in ended. Sign in again." Across Claude Code restarts the pane connects again by itself (without showing your email), unless an API key is saved: that is used first.
+- **Needs pnx 0.1.20 or newer** (the pnx-fast-dev Ability installs and updates it, and is installed with this one), and the server must have sign-in turned on. If either is missing the pane says why (for example, your Google account can't download pnx).
+- **Needs a secure credential store** (Windows Credential Manager, macOS Keychain or a Linux secret service). Without one you cannot sign in, which includes most containers, CI and headless machines.
+- **Another environment:** if the `baseUrl` option (`/plugin configure pnx-context@platformnex-abilities`; https only, no path) is set to an address other than Production or dit2, the pane offers it as a third choice.
+- **The plugin never holds your password or a long-lived token.** pnx does the sign-in and keeps what it needs in your operating system's credential store. The plugin only asks pnx for a short-lived access token (`pnx token`), keeps it in memory and asks again a minute before it ends. No token is written to the pane's saved state, a file or a log.
+- **A session is limited.** A token lasts 10 minutes and a session at most 12 hours; it ends sooner when you sign out of the portal, end it in Account, Sessions, or leave it idle for 2 hours. The pane then goes back to setup and says "Your sign-in ended. Sign in again." Across Claude Code restarts the pane connects again by itself, to the environment you last signed in to (without showing your email).
 - **Dev cycles use the same sign-in.** pnx runs without `PNX_API_KEY` and reads the session itself. An API key in pnx's own config or environment still wins over it.
 
-**With an API key** (the other way): you need a personal API key. It acts as you, so keep it private.
+**Used an API key before (0.12 and older)?** The plugin no longer takes one: sign in once. If nothing else uses that key, revoke it in the portal (user menu, **API keys**).
 
-**In the pane** (the usual way for a key, on any OS): pick the environment (Production or dit2), open **API keys** from the link, create a key, then paste it into the pane's field and press **connect** (it shows **checking…** meanwhile). The pane checks the key with that PlatformNEX and saves it for this plugin only (never in the chat), ticking each step under the field (✓ key accepted, ✓ saved, ✓ connected; a ✗ with the reason if one fails). It then switches to the component view, which always says which PlatformNEX it is connected to (`✓ PlatformNEX   connected to Production`, with `● Dev cycles` under it), and runs the check, whose result stays in the pane (closing and reopening it keeps it) until `q` closes it. No restart is needed: Claude can use the plan tool from the next prompt. **✓** (check, `k`) at the top right runs it again at any time. If that PlatformNEX later refuses the key (revoked or expired), or the saved key is not a `pnx_` key, the pane goes back to setup and says why.
+**⟳** (refresh, `r`) reads everything again, and if dev cycles are not running it starts them now, looking up Node.js, gh and pnx afresh (no wait for the next retry). Dev cycles that are already running are left alone, as a job may be under way. A program installed while Claude Code is open is found only if it went into a folder already on PATH; if its installer changed PATH, restart Claude Code (on Windows, close VS Code fully) first.
 
-**⟳** (refresh, `r`) is a fresh connection: it signs in again with the key and reads everything again, and if dev cycles are not running it starts them now, looking up Node.js, gh and pnx afresh (no wait for the next retry). Dev cycles that are already running are left alone, as a job may be under way. A program installed while Claude Code is open is found only if it went into a folder already on PATH; if its installer changed PATH, restart Claude Code (on Windows, close VS Code fully) first.
+**✓** (check, `k`) at the top right tests the connection at any time.
 
-**Change or disconnect** later with **⚙** (change, `s`) at the top right. It opens a CONNECTION panel: pick another environment or paste another key and press **connect** to switch (dev cycles restart on the new one, with no restart of Claude Code; if the new key is refused you stay on the old one), or **⏻ disconnect**, which asks first, then stops dev cycles, tells PlatformNEX this machine is offline, stops using the key and goes back to setup. After a sign-in, Disconnect also runs `pnx logout`: pnx ends the session on the server and deletes what it saved on this machine (if pnx can't, the pane says so; run `pnx logout` yourself). Press **Sign in** in the same panel to switch to a sign-in. `q` closes the panel and changes nothing.
-
-**From a terminal** instead:
-
-1. **Create the key** in the PlatformNEX portal: user menu, **API keys**. It starts with `pnx_`. Do not paste it into chat, an editor or a file.
-2. **Save it.** In Claude Code run `/pnx-context setup`; it prints the exact command to copy. In your own terminal that is:
-
-   ```bash
-   read -rs K && printf '{"apiKey":"%s"}' "$K" | claude plugin configure pnx-context@platformnex-abilities --values-stdin; unset K
-   ```
-
-   `read -rs` waits for you to paste the key without showing it, so it stays out of your shell history. Or, inside Claude Code: `/plugin configure pnx-context@platformnex-abilities`.
-
-   Running `claude plugin configure pnx-context@platformnex-abilities` on its own only **lists** the options; it does not set them.
-3. **Restart Claude Code**, then run `/pnx-context check`.
-
-The portal address has a default, so only the key is needed. To use another environment, add `"baseUrl": "https://..."` to the same JSON (https only, no path).
+**Change or disconnect** with **⚙** (change, `s`) at the top right. It opens a CONNECTION panel: pick another environment and press **Sign in** to switch (dev cycles restart on the new one, with no restart of Claude Code; if the sign-in fails you stay on the old one), or **⏻ disconnect**, which asks first, then stops dev cycles, tells PlatformNEX this machine is offline, runs `pnx logout` and goes back to setup. pnx ends the session on the server and deletes what it saved on this machine (if it can't, the pane says so; run `pnx logout` yourself). `q` closes the panel and changes nothing.
 
 ## Dev cycles on your Claude Code
 
-Once the key is saved, the pane also keeps this machine's Claude Code connected to PlatformNEX whenever Claude Code is open (it runs `pnx claude run --allow-codegen --auto-link` in the background). That is what lets the development cycles you start use your own Claude Code: drafting the plan, Start coding, Continue and Run again. There is nothing else to run: it links this machine the first time, uses the key and address saved here (not the ones in pnx's own `~/.config/pnx/config.json`; pnx keeps its machine link and its one-per-machine lock in that folder), and stops when you leave Claude Code, telling PlatformNEX at once.
+Once you are signed in, the pane also keeps this machine's Claude Code connected to PlatformNEX whenever Claude Code is open (it runs `pnx claude run --allow-codegen --auto-link` in the background). That is what lets the development cycles you start use your own Claude Code: drafting the plan, Start coding, Continue and Run again. There is nothing else to run: it links this machine the first time, uses the address you signed in to here (pnx keeps its machine link and its one-per-machine lock in `~/.config/pnx`), and stops when you leave Claude Code, telling PlatformNEX at once.
 
 - **It needs** Node.js 20 or newer, Claude Code signed in, `git` and `gh` signed in for coding jobs, and pnx 0.1.18 or newer, which the pnx-fast-dev Ability installs and keeps current.
 - **The pane says nothing while it is online.** When it is not, one line says `○ Dev cycles offline · press k to see why`.
@@ -81,14 +66,14 @@ It shows up to five jobs, then `+N more`, two short lines each: `◐ title   wri
 | --- | --- |
 | `/pnx-context` | open the pane |
 | `/pnx-context refresh` | open it and read everything again now |
-| `/pnx-context setup` | print the commands to save your key |
-| `/pnx-context check` | test the address, the key and the lookup route, and say what to fix. It never shows the key |
+| `/pnx-context setup` | say how to sign in |
+| `/pnx-context check` | test the address, the sign-in and the lookup route, and say what to fix. It never shows a token |
 
 In the pane (when it has focus): `1` to `5` switch views, `t` moves to the repository's next component, `w` opens the repository list (`a` to `h` pick one, `p` and `n` turn its page), `r` refreshes, `k` runs the check and shows its result in the pane (`q` closes it), `x` dismisses a plan, `m` shows it in full or short. In the Next view `a`, `b`, `c` run an item's action; in the Dev cycles view `l` shows the full log or the short one.
 
 ## Ask PlatformNEX for a change plan
 
-With the key saved, Claude gets one read-only tool, `pnx_plan_change`. It is an optional extra: Claude uses it only when you ask it to plan a change **in PlatformNEX**, for example "use PlatformNEX to plan a change in speakupnex". Ordinary coding requests follow the repository's own rules.
+Once signed in, Claude gets one read-only tool, `pnx_plan_change`. It is an optional extra: Claude uses it only when you ask it to plan a change **in PlatformNEX**, for example "use PlatformNEX to plan a change in speakupnex". Ordinary coding requests follow the repository's own rules.
 
 The plan is drawn at the top of the pane (`ASK`; `m` shows it in full, `x` dismisses it): **create a ticket in ServiceNEX first**, then draft the change, approval, a linked release and a check, with the System's environments and approval gates. If asking fails, the pane says why (for example, that this PlatformNEX does not have the tool yet).
 
@@ -101,10 +86,9 @@ Needs the gateway's `plan_propose` tool (platformnex-gateway PR #649) and, for t
 Run `/pnx-context check`. The usual causes:
 
 - **Your sign-in ended**: the session is over (see the limits above). Press Sign in again.
-- **the API key was not accepted**: the key is wrong, expired or revoked. Create a new one in the portal and save it again.
 - **this PlatformNEX does not have the repo lookup yet**: the server you point at has not been updated. Ask the platform team, or set `baseUrl` to an environment that has it.
 - **not allowed** / **not found**: your account cannot see that repository's component. This is not an error in the mod.
 
 ## What it calls
 
-Everything is read-only except one draft release, and it uses only you: your own key, or your sign-in's short-lived token (which can read the catalog and open draft releases, nothing else). The plan tool calls the gateway's MCP proxy (`/api/catalog/mcp-proxy`), which offers read-only tools only, with a short token made from your key. See the pull request that added it for the full list. It never calls deploy, rollback, refresh or any live cost route.
+Everything is read-only except one draft release, and it uses only you: your sign-in's short-lived token (which can read the catalog and open draft releases, nothing else). The plan tool calls the gateway's MCP proxy (`/api/catalog/mcp-proxy`), which offers read-only tools only, with the same token. See the pull request that added it for the full list. It never calls deploy, rollback, refresh or any live cost route.

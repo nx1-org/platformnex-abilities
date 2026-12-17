@@ -1,18 +1,16 @@
-// The only place that talks to PlatformNEX. It sends the key to one host (the configured base)
-// and never puts a URL, the key, a token or a response body into an error.
+// The only place that talks to PlatformNEX. It sends the sign-in token to one host (the signed-in base)
+// and never puts a URL, a token or a response body into an error.
 import type { EngineInterface } from 'claude-code'
 
 import { cap, unwrap } from './lib'
 import { SIGNED_OUT, TOKEN_FAILURE_TEXT, isTokenFresh, parseTokenOutput, tokenArgv } from './signin'
 
-/** Where the bearer comes from when no key is traded: the sign-in token pnx gives (token.ts). Memory only. */
 /** A sign-in's token state: the short-lived access token pnx last gave (memory only) and the `pnx token` run in flight. */
 export type SigninTokens = { cached?: { value: string; expiresAt: number }; inflight?: Promise<string>; onSignedOut: () => void }
 
-/** The connection in use: a personal API key traded for a token (key), or a sign-in whose tokens come from pnx (signin). */
-type KeyCfg = { mode: 'key'; base: string; key: string }
-export type SigninCfg = { mode: 'signin'; base: string; cli: string; tokens: SigninTokens }
-export type Cfg = KeyCfg | SigninCfg
+/** The connection in use: a sign-in whose tokens come from pnx. */
+export type SigninCfg = { base: string; cli: string; tokens: SigninTokens }
+export type Cfg = SigninCfg
 
 /** A failure that is safe to show: a short reason, nothing from the request or the response. */
 export class ApiFailure extends Error {
@@ -28,14 +26,8 @@ const AGENT = 'pnx-context-mod/0.1.0'
 const TIMEOUT_MS = 12_000
 const MAX_BODY = 2_000_000
 
-// The token and the connection (address and key) it was issued for: another connection never gets it. Memory only.
-let token: { value: string; expiresAt: number; base: string; key: string } | undefined
-
-/** Why a call failed when PlatformNEX refused the key (wrong, expired or revoked). */
-export const KEY_REFUSED = 'the API key was not accepted'
-
-const reasonFor = (status: number, cfg?: Cfg): string =>
-  status === 401 ? (cfg?.mode === 'signin' ? SIGNED_OUT : KEY_REFUSED) : status === 403 ? 'no permission' : status === 404 ? 'not found' : status === 429 ? 'too many requests, try again soon' : `PlatformNEX error (${status})`
+const reasonFor = (status: number): string =>
+  status === 401 ? SIGNED_OUT : status === 403 ? 'no permission' : status === 404 ? 'not found' : status === 429 ? 'too many requests, try again soon' : `PlatformNEX error (${status})`
 
 type Reply = { status: number; ok: boolean; text: string }
 
@@ -97,39 +89,20 @@ export async function signinToken($: EngineInterface, cfg: SigninCfg): Promise<s
   return tokens.inflight
 }
 
-/** The bearer for a call: the sign-in token from its source, or the key traded for a 15-minute token. Memory only. */
-async function bearer($: EngineInterface, cfg: Cfg): Promise<string> {
-  if (cfg.mode === 'signin') return signinToken($, cfg)
-  if (token !== undefined && token.base === cfg.base && token.key === cfg.key && token.expiresAt - Date.now() > 60_000) return token.value
-  const reply = await send($, cfg, 'POST', '/api/catalog/auth/api-key-token', { Authorization: `ApiKey ${cfg.key}` })
-  if (!reply.ok) throw new ApiFailure(reasonFor(reply.status), reply.status)
-  const data = unwrap(reply.text) as { accessToken?: unknown; expiresIn?: unknown } | undefined
-  if (typeof data?.accessToken !== 'string' || data.accessToken === '') throw new ApiFailure('unexpected answer from PlatformNEX')
-  const seconds = typeof data.expiresIn === 'number' && data.expiresIn > 0 ? data.expiresIn : 900
-  token = { value: data.accessToken, expiresAt: Date.now() + seconds * 1000, base: cfg.base, key: cfg.key }
-
-  return token.value
-}
-
-/** Signs in with the key (or reuses this connection's token): throws ApiFailure(KEY_REFUSED) when the key is refused. */
+/** Gets a token for the sign-in (or reuses the one held): throws ApiFailure when there is none. */
 export async function signIn($: EngineInterface, cfg: Cfg): Promise<void> {
-  await bearer($, cfg)
-}
-
-export const forgetToken = (): void => {
-  token = undefined
+  await signinToken($, cfg)
 }
 
 /** Drops the token held for this connection, so the next call asks for a fresh one. */
 const forgetFor = (cfg: Cfg): void => {
-  if (cfg.mode === 'signin') cfg.tokens.cached = undefined
-  else forgetToken()
+  cfg.tokens.cached = undefined
 }
 
 /** One authenticated call; a 401 gets one fresh token and one retry. Returns the parsed envelope data. */
 export async function call($: EngineInterface, cfg: Cfg, method: 'GET' | 'POST', path: string, body?: unknown): Promise<{ status: number; data: unknown }> {
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    const reply = await send($, cfg, method, path, { Authorization: `Bearer ${await bearer($, cfg)}` }, body)
+    const reply = await send($, cfg, method, path, { Authorization: `Bearer ${await signinToken($, cfg)}` }, body)
     if (reply.status === 401 && attempt === 0) {
       forgetFor(cfg)
       continue
@@ -144,13 +117,13 @@ export async function call($: EngineInterface, cfg: Cfg, method: 'GET' | 'POST',
           return undefined
         }
       })()
-      throw new ApiFailure(message ?? reasonFor(reply.status, cfg), reply.status)
+      throw new ApiFailure(message ?? reasonFor(reply.status), reply.status)
     }
 
     return { status: reply.status, data: unwrap(reply.text) }
   }
 
-  throw new ApiFailure(reasonFor(401, cfg), 401)
+  throw new ApiFailure(reasonFor(401), 401)
 }
 
 /** An MCP Streamable HTTP reply is JSON, or one server-sent event whose `data:` line is the JSON. */
@@ -165,18 +138,18 @@ const mcpBody = (text: string): unknown => {
 }
 
 /**
- * One read-only tool call through the gateway's MCP proxy, as the person (their key, traded for a short token).
+ * One read-only tool call through the gateway's MCP proxy, as the person (their sign-in token).
  * Returns the tool's answer text. The proxy only offers read-only tools; this never calls anything else.
  */
 export async function mcpCall($: EngineInterface, cfg: Cfg, name: string, args: Record<string, unknown>): Promise<{ text: string; isError: boolean }> {
   const body = { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    const reply = await send($, cfg, 'POST', '/api/catalog/mcp-proxy', { Authorization: `Bearer ${await bearer($, cfg)}`, Accept: 'application/json, text/event-stream' }, body)
+    const reply = await send($, cfg, 'POST', '/api/catalog/mcp-proxy', { Authorization: `Bearer ${await signinToken($, cfg)}`, Accept: 'application/json, text/event-stream' }, body)
     if (reply.status === 401 && attempt === 0) {
       forgetFor(cfg)
       continue
     }
-    if (!reply.ok) throw new ApiFailure(reasonFor(reply.status, cfg), reply.status)
+    if (!reply.ok) throw new ApiFailure(reasonFor(reply.status), reply.status)
     const parsed = mcpBody(reply.text) as { result?: { content?: { type?: string; text?: string }[]; isError?: boolean }; error?: { message?: unknown } } | undefined
     if (parsed === undefined) throw new ApiFailure('unexpected answer from PlatformNEX')
     if (parsed.error !== undefined) throw new ApiFailure(typeof parsed.error.message === 'string' ? cap(parsed.error.message, 120) : 'the tool was refused')
@@ -184,7 +157,7 @@ export async function mcpCall($: EngineInterface, cfg: Cfg, name: string, args: 
 
     return { text, isError: parsed.result?.isError === true }
   }
-  throw new ApiFailure(reasonFor(401, cfg), 401)
+  throw new ApiFailure(reasonFor(401), 401)
 }
 
 export function byRepo($: EngineInterface, cfg: Cfg, repoUrl: string) {
@@ -218,22 +191,22 @@ export function createDraftRelease($: EngineInterface, cfg: Cfg, body: { entityR
 /** One line of `/pnx-context check`: ok is undefined for a step skipped. */
 export type CheckStep = { label: string; ok: boolean | undefined; detail: string; fix?: string }
 
-/** Gets a token (the key, or the sign-in) and asks the lookup route one harmless question. Reasons only; nothing from the key, token or answer. */
+/** Gets a sign-in token and asks the lookup route one harmless question. Reasons only; nothing from the token or answer. */
 export async function checkAccess($: EngineInterface, cfg: Cfg): Promise<CheckStep[]> {
   forgetFor(cfg)
   const steps: CheckStep[] = []
-  const label = cfg.mode === 'signin' ? 'sign-in works' : 'key accepted'
+  const label = 'sign-in works'
   try {
-    await bearer($, cfg)
+    await signinToken($, cfg)
     steps.push({ label, ok: true, detail: 'signed in' })
   } catch (error) {
     steps.push({
       label,
       ok: false,
       detail: error instanceof ApiFailure ? error.reason : 'could not check',
-      fix: cfg.mode === 'signin' ? 'sign in again (⚙ change), or use an API key' : 'create a new key in the portal and paste it in the pane',
+      fix: 'sign in again (⚙ change)',
     })
-    steps.push({ label: 'lookup route', ok: undefined, detail: cfg.mode === 'signin' ? 'skipped until the sign-in works' : 'skipped until the key works' })
+    steps.push({ label: 'lookup route', ok: undefined, detail: 'skipped until the sign-in works' })
 
     return steps
   }

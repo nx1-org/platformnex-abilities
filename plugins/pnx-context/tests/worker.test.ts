@@ -29,7 +29,7 @@ test('reads pnx output: the last line, without timestamp or prefix, and when it 
 
 test('says why it stopped, for the debug log: another window has it, or the last error', () => {
   expect(endedNote(ALREADY_RUNNING_EXIT, 'pnx claude run is already running on this machine (pid 7).')).toBe('another Claude Code window on this machine runs it')
-  expect(endedNote(1, 'the API key was not accepted')).toBe('stopped (the API key was not accepted); trying again in a minute')
+  expect(endedNote(1, 'the sign-in ended')).toBe('stopped (the sign-in ended); trying again in a minute')
   expect(endedNote(null, undefined)).toMatch(/exit signal/)
 })
 
@@ -72,11 +72,11 @@ test('when offline, the check names each missing thing with its fix', () => {
 
 test('"last try" shows why the worker stopped, unless Node.js or pnx failing already says it', () => {
   const lastTry = (needs: Partial<Needs>, pnx: { cli?: string; version?: string } = PNX) =>
-    devCycleSteps({ isOff: false, status: 'offline', note: 'the API key was not accepted', needs: { ...ALL_SET, ...needs }, pnx }).find(s => s.label === 'last try')
-  expect(lastTry({})).toEqual({ label: 'last try', ok: undefined, detail: 'the API key was not accepted' })
+    devCycleSteps({ isOff: false, status: 'offline', note: 'the sign-in ended', needs: { ...ALL_SET, ...needs }, pnx }).find(s => s.label === 'last try')
+  expect(lastTry({})).toEqual({ label: 'last try', ok: undefined, detail: 'the sign-in ended' })
   // git and gh never stop the worker: the real reason stays.
-  expect(lastTry({ ghSignedIn: false })?.detail).toBe('the API key was not accepted')
-  expect(lastTry({ gh: false, git: false })?.detail).toBe('the API key was not accepted')
+  expect(lastTry({ ghSignedIn: false })?.detail).toBe('the sign-in ended')
+  expect(lastTry({ gh: false, git: false })?.detail).toBe('the sign-in ended')
   // Node.js or pnx failing is the reason, said above; an older note would only contradict it.
   expect(lastTry({}, { cli: PNX.cli, version: '0.1.17' })).toBeUndefined()
   expect(lastTry({}, {})).toBeUndefined()

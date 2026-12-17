@@ -1,11 +1,18 @@
 import type { On } from 'claude-code'
 import { expect, mock, test } from 'claude-code/testing'
 
-import { FIND_PNX, MIN_PNX } from '../hooks/worker'
+import { FIND_PNX } from '../hooks/worker'
 
 const BASE = 'https://portal.example.test'
-const KEY = 'pnx_test_key_do_not_use'
-const OPTIONS = { baseUrl: BASE, apiKey: KEY }
+const OPTIONS = { baseUrl: BASE }
+const DIT2 = 'https://agentic-platformnex-portal.dit2.ivedha.dev'
+// pnx is faked: its login prints events, its token prints a short token. By default the person is signed in already.
+const PNX_OK = JSON.stringify({ cli: '/pnx/cli.js', version: '0.1.20' })
+const FIND_OK = { stdout: PNX_OK, until: Promise.resolve() }
+const TOKEN_A = 'sso-access-token-AAAAAAAAAAAA'
+const tokenLine = (token: string, endsAt: number) => JSON.stringify({ accessToken: token, expiresAt: new Date(endsAt).toISOString() })
+const SIGNED_OUT_LINE = JSON.stringify({ error: 'signed_out' })
+const FAR = Date.parse('2030-01-01T00:00:00Z')
 // The fake pnx process ends at once, so in these tests the worker is never online: the Dev cycles view says why instead of "No dev cycle running".
 const NOT_ONLINE = /^(Connecting this machine to dev cycles|○ Not connected on this machine)/
 
@@ -59,14 +66,14 @@ const stubWorld = (
     created?: unknown
     byRepo?: unknown
     byRepoStatus?: number
-    tokenStatus?: number
-    tokensBeforeRefusal?: number
+    /** No sign-in saved: `pnx token` says signed out. */
+    signedOut?: boolean
     /** The lookup's answer for a host other than BASE, by its address. */
     byRepoAt?: Record<string, unknown>
     /** Holds the repository scan numbered `scan` (from 1) until `until` resolves: a refresh caught mid-way. */
     holdScan?: { scan: number; until: Promise<void> }
-    /** What the pnx lookup prints, after `until` resolves: a worker caught while it starts. */
-    findPnx?: { stdout: string; until: Promise<void> }
+    /** What the pnx lookup prints, after `until` resolves (the first `free` lookups do not wait): a worker caught while it starts. */
+    findPnx?: { stdout: string; until: Promise<void>; free?: number }
     /** Every process the plugin starts (pnx), recorded and refused. */
     spawned?: (readonly string[])[]
     /** The repository the session is in, as Claude Code names it (`C:\w\gateway` on Windows); absent, none. */
@@ -91,9 +98,11 @@ const stubWorld = (
     live?: unknown
   } = {},
 ) => {
-  let tokens = 0
   let scans = 0
   let tokenCalls = 0
+  let lookupsOfPnx = 0
+  const pnx = { logout: '{"event":"signed_out"}\n', tokens: opts.signedOut === true ? [SIGNED_OUT_LINE] : [tokenLine(TOKEN_A, FAR)], ...opts.pnx }
+  const findPnx = opts.findPnx ?? FIND_OK
   if (opts.copied !== undefined) on('ui.copy', (_, e) => {
     opts.copied?.push(e.text)
 
@@ -150,13 +159,10 @@ const stubWorld = (
   })
   on('process.run', async (_, e) => {
     opts.runs?.push(e.argv)
-    if (opts.pnx !== undefined) {
-      const done = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
-      const answers = opts.pnx.tokens ?? []
-      if (e.argv[2] === 'token') return done(answers[Math.min(tokenCalls++, answers.length - 1)] ?? '')
-      if (e.argv[2] === 'logout') return done(opts.pnx.logout ?? '')
-      if (e.argv[2]?.includes('hostname')) return done('dev-laptop')
-    }
+    const done = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
+    if (e.argv[2] === 'token') return done(pnx.tokens[Math.min(tokenCalls++, pnx.tokens.length - 1)] ?? '')
+    if (e.argv[2] === 'logout') return done(pnx.logout)
+    if (e.argv[2]?.includes('hostname')) return done('dev-laptop')
     if (e.argv[0] === 'git') {
       const repo = repos.find(r => r.root === same(e.argv[2] ?? ''))
       const args = e.argv.slice(3).join(' ')
@@ -164,10 +170,10 @@ const stubWorld = (
 
       return { value: { exitCode: out === undefined || out === '' ? 128 : 0, stdout: out === undefined ? '' : `${out}\n`, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     }
-    if (opts.findPnx !== undefined && e.argv[2] === FIND_PNX) {
-      await opts.findPnx.until
+    if (e.argv[2] === FIND_PNX) {
+      if (++lookupsOfPnx > (findPnx.free ?? 0)) await findPnx.until
 
-      return { value: { exitCode: 0, stdout: opts.findPnx.stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+      return done(findPnx.stdout)
     }
 
     if (e.argv[2] === 'activity') {
@@ -183,8 +189,6 @@ const stubWorld = (
   })
   on('http.fetch', (_, e) => {
     sent.push({ url: e.url, method: e.init?.method ?? 'GET', headers: (e.init?.headers ?? {}) as Record<string, string>, body: typeof e.init?.body === 'string' ? e.init.body : undefined })
-    if (e.url.endsWith('/auth/api-key-token') && opts.tokensBeforeRefusal !== undefined && ++tokens > opts.tokensBeforeRefusal) return json({ success: false }, 401)
-    if (e.url.endsWith('/auth/api-key-token')) return opts.tokenStatus === undefined ? json({ success: true, data: { accessToken: 'short-lived', expiresIn: 900 } }) : json({ success: false, error: { message: 'This API key is invalid, expired or revoked.' } }, opts.tokenStatus)
     const elsewhere = Object.keys(opts.byRepoAt ?? {}).find(host => e.url.startsWith(`${host}/`))
     if (e.url.includes('/entities/by-repo') && elsewhere !== undefined) return json(opts.byRepoAt?.[elsewhere])
     if (e.url.includes('/entities/by-repo')) return opts.byRepoStatus === undefined ? json(opts.byRepo ?? BY_REPO) : json({ success: false }, opts.byRepoStatus)
@@ -228,34 +232,33 @@ test('the pane shows the component, its health and the views, and no graphs or p
     await ui.unmount()
   }
 
-  // The key goes to the configured host only, and only the first call carries it.
+  // The sign-in token goes to the signed-in host only.
   expect(sent.length).toBeGreaterThan(0)
   expect(sent.every(r => r.url.startsWith(`${BASE}/`))).toBe(true)
-  expect(sent.filter(r => JSON.stringify(r.headers).includes(KEY)).map(r => r.url)).toEqual([`${BASE}/api/catalog/auth/api-key-token`])
+  expect(sent.every(r => r.headers['Authorization'] === `Bearer ${TOKEN_A}`)).toBe(true)
   // The login in the remote is stripped before anything is sent.
   expect(sent.some(r => r.url.includes('s3cret') || r.url.includes('someone'))).toBe(false)
-  // Read-only: nothing but reads after the sign-in.
-  expect(sent.filter(r => r.method !== 'GET').map(r => r.url)).toEqual([`${BASE}/api/catalog/auth/api-key-token`])
+  // Read-only: nothing but reads.
+  expect(sent.filter(r => r.method !== 'GET')).toEqual([])
   expect(sent.some(r => r.url.includes('/refresh'))).toBe(false)
 })
 
-test('without a URL and key the pane says how to set up and nothing is sent', async ($, on) => {
+test('not signed in, the pane says how to set up and nothing is sent', async ($, on) => {
   const clock = mock.clock(on, { now: 0 })
   const sent: Sent[] = []
-  stubWorld(on, sent)
+  stubWorld(on, sent, { signedOut: true })
 
   await $.session.start({ cwd: '/w/gateway', surface: 'terminal', isInteractive: true })
   await clock.settle()
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
 
   expect((await ui.find({ type: 'Text', text: /SET UP PLATFORMNEX/ }))?.text).toBe('SET UP PLATFORMNEX')
-  // The default address is set; only the key is missing.
-  expect((await ui.find({ type: 'Text', text: /of 2 set/ }))?.text).toBe('1 of 2 set')
+  expect((await ui.find({ key: 'signin-start' }))?.text).toBe('Sign in')
   expect(sent).toEqual([])
   await ui.unmount()
 })
 
-test('an http URL is refused: the key is never sent over it', { options: { baseUrl: 'http://portal.example.test', apiKey: KEY } }, async ($, on) => {
+test('an http URL is refused: nothing is sent over it', { options: { baseUrl: 'http://portal.example.test' } }, async ($, on) => {
   const clock = mock.clock(on, { now: 0 })
   const sent: Sent[] = []
   stubWorld(on, sent)
@@ -339,72 +342,80 @@ test('an open release to the same environment is reused, not duplicated', { opti
   await ui.unmount()
 })
 
-test('/pnx-context setup prints the commands to copy and never a key', { options: OPTIONS }, async ($, on) => {
+test('/pnx-context setup says to sign in, and asks for no key', { options: OPTIONS }, async ($, on) => {
   const sent: Sent[] = []
   stubWorld(on, sent)
   await $.session.start({ cwd: '/w/gateway', surface: 'terminal', isInteractive: true })
 
   const { text = '' } = await $.command.run({ command: 'pnx-context', args: 'setup', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } })
 
-  expect(text).toMatch(/read -rs K/)
-  expect(text).toMatch(/claude plugin configure pnx-context@platformnex-abilities --values-stdin/)
+  expect(text).toMatch(/press Sign in/)
   expect(text).toMatch(/\/plugin configure pnx-context@platformnex-abilities/)
-  expect(text).toContain(`${BASE}/account/api-keys`)
-  expect(text).not.toContain(KEY)
+  expect(text).toContain(BASE)
+  expect(text).not.toMatch(/API key|read -rs/)
 })
 
-test('/pnx-context check passes every step with a good key, and shows the address but never the key', { options: OPTIONS }, async ($, on) => {
+test('/pnx-context check passes every step when signed in, and never shows the token', { options: OPTIONS }, async ($, on) => {
+  const clock = mock.clock(on, { now: Date.parse('2026-11-17T09:30:00Z') })
   const sent: Sent[] = []
   stubWorld(on, sent)
   await $.session.start({ cwd: '/w/gateway', surface: 'terminal', isInteractive: true })
+  await clock.settle()
   sent.length = 0
 
   const { text = '' } = await $.command.run({ command: 'pnx-context', args: 'check', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } })
 
-  expect(text).toMatch(/✓ URL set\s+https:\/\/portal\.example\.test/)
-  expect(text).toMatch(/✓ API key set\s+\(hidden\)/)
-  expect(text).toMatch(/✓ key accepted/)
+  expect(text).toMatch(/✓ sign-in works/)
   expect(text).toMatch(/✓ lookup route/)
   expect(text).toMatch(/Ready\./)
-  expect(text).not.toContain(KEY)
-  // It signs in afresh and asks the lookup route one question: nothing else.
-  expect(sent.map(r => r.url)).toEqual([`${BASE}/api/catalog/auth/api-key-token`, expect.stringContaining('/entities/by-repo')])
+  expect(text).not.toContain(TOKEN_A)
+  // It asks the lookup route one question: nothing else.
+  expect(sent.map(r => r.url)).toEqual([expect.stringContaining('/entities/by-repo')])
 })
 
 test('/pnx-context check says when the server has no repo lookup yet', { options: OPTIONS }, async ($, on) => {
+  const clock = mock.clock(on, { now: Date.parse('2026-11-17T09:30:00Z') })
   const sent: Sent[] = []
   stubWorld(on, sent, { byRepoStatus: 404 })
   await $.session.start({ cwd: '/w/gateway', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+  sent.length = 0
 
   const { text = '' } = await $.command.run({ command: 'pnx-context', args: 'check', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } })
 
-  expect(text).toMatch(/✓ key accepted/)
+  expect(text).toMatch(/✓ sign-in works/)
   expect(text).toMatch(/✗ lookup route\s+this PlatformNEX can't look up repos yet/)
   expect(text).toMatch(/ask the PlatformNEX team, or switch environment/)
   expect(text).toMatch(/Not ready yet/)
 })
 
-test('/pnx-context check names a key that was not accepted and skips the rest', { options: OPTIONS }, async ($, on) => {
+test('/pnx-context check names a sign-in that has ended and skips the rest', { options: OPTIONS }, async ($, on) => {
+  const clock = mock.clock(on, { now: Date.parse('2026-11-17T09:30:00Z') })
   const sent: Sent[] = []
-  stubWorld(on, sent, { tokenStatus: 401 })
+  stubWorld(on, sent, { pnx: { tokens: [tokenLine(TOKEN_A, FAR), SIGNED_OUT_LINE] } })
   await $.session.start({ cwd: '/w/gateway', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+  sent.length = 0
 
   const { text = '' } = await $.command.run({ command: 'pnx-context', args: 'check', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } })
 
-  expect(text).toMatch(/✗ key accepted\s+the API key was not accepted/)
-  expect(text).toMatch(/create a new key in the portal and paste it in the pane/)
+  expect(text).toMatch(/✗ sign-in works\s+Your sign-in ended/)
+  expect(text).toMatch(/sign in again/)
   expect(text).toMatch(/· lookup route\s+skipped/)
-  expect(text).not.toContain(KEY)
 })
 
-test('/pnx-context check with no key sends nothing and says what is missing', { options: { baseUrl: BASE } }, async ($, on) => {
+test('/pnx-context check when not signed in sends nothing and says what to do', { options: OPTIONS }, async ($, on) => {
+  const clock = mock.clock(on, { now: Date.parse('2026-11-17T09:30:00Z') })
   const sent: Sent[] = []
-  stubWorld(on, sent)
+  stubWorld(on, sent, { signedOut: true })
   await $.session.start({ cwd: '/w/gateway', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+  sent.length = 0
 
   const { text = '' } = await $.command.run({ command: 'pnx-context', args: 'check', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } })
 
-  expect(text).toMatch(/✗ API key set\s+not set/)
+  expect(text).toMatch(/✗ signed in\s+not signed in/)
+  expect(text).toMatch(/press Sign in/)
   expect(sent).toEqual([])
 })
 
@@ -465,26 +476,6 @@ test('a folder with many repositories lists them a page at a time, and a reposit
   await ui.unmount()
 })
 
-test('setup says ahead of time how the key will be kept, and says why a pasted key is refused', async ($, on) => {
-  const clock = mock.clock(on, { now: 0 })
-  const sent: Sent[] = []
-  stubWorld(on, sent)
-
-  await $.session.start({ cwd: '/w/gateway', surface: 'terminal', isInteractive: true })
-  await clock.settle()
-  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-
-  // Before any key: what will happen to it, never that it already was checked.
-  expect((await ui.find({ type: 'Text', text: /never sent to the chat/ }))?.text).toBe('Saved for this plugin only, never sent to the chat.')
-  expect((await ui.find({ type: 'Text', text: /\/pnx-context/ }))?.text).toBe('Closed this panel? Reopen it with /pnx-context.')
-  expect(await ui.find({ type: 'Text', text: /The key is checked/ })).toBeUndefined()
-  await ui.input({ key: 'setup-key', text: 'not a key' })
-  await clock.settle()
-  expect((await ui.find({ type: 'Text', text: /doesn't look like a PlatformNEX key/ }))?.text).toBeDefined()
-  expect(sent).toEqual([])
-  await ui.unmount()
-})
-
 test('change (s) opens the CONNECTION panel, and q closes it with the connection unchanged', { options: OPTIONS }, async ($, on) => {
   const clock = mock.clock(on, { now: Date.parse('2026-11-17T09:30:00Z') })
   const sent: Sent[] = []
@@ -497,7 +488,7 @@ test('change (s) opens the CONNECTION panel, and q closes it with the connection
   expect((await ui.find({ type: 'Text', text: /^connected to / }))?.text).toBe('connected to portal.example.test')
   await ui.press({ key: 'conn-open' })
   expect((await ui.find({ type: 'Text', text: /^CONNECTION$/ }))?.text).toBe('CONNECTION')
-  expect(await ui.find({ key: 'setup-key' })).toBeDefined()
+  expect(await ui.find({ key: 'signin-start' })).toBeDefined()
   expect(await ui.find({ key: 'disconnect' })).toBeDefined()
   // The open button hides while the panel is open.
   expect(await ui.find({ key: 'conn-open' })).toBeUndefined()
@@ -508,30 +499,36 @@ test('change (s) opens the CONNECTION panel, and q closes it with the connection
   await ui.unmount()
 })
 
-test('a key that is not accepted while switching keeps the connection in use', { options: OPTIONS }, async ($, on) => {
+test('a sign-in that fails while switching keeps the connection in use', { options: OPTIONS }, async ($, on) => {
   const clock = mock.clock(on, { now: Date.parse('2026-11-17T09:30:00Z') })
   const sent: Sent[] = []
-  stubWorld(on, sent)
+  stubWorld(on, sent, { pnx: { login: [CODE_LINE, errorLine('denied')], loginExit: 1 } })
 
   await $.session.start({ cwd: '/w/gateway', surface: 'terminal', isInteractive: true })
   await clock.settle()
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   await ui.press({ key: 'conn-open' })
-  await ui.input({ key: 'setup-key', text: 'not a key' })
+  await ui.press({ key: 'signin-start' })
   await clock.settle()
 
-  expect((await ui.find({ type: 'Text', text: /doesn't look like a PlatformNEX key/ }))?.text).toBeDefined()
+  expect((await ui.find({ type: 'Text', text: /^✗ / }))?.text).toMatch(/Sign-in was denied/)
   expect((await ui.find({ type: 'Text', text: /^CONNECTION$/ }))?.text).toBe('CONNECTION')
   expect((await ui.find({ type: 'Text', text: /^connected to / }))?.text).toMatch(/portal\.example\.test/)
   expect((await ui.find({ type: 'Text', text: /^GATEWAY$/ }))?.text).toBe('GATEWAY')
   await ui.unmount()
 })
 
-test('switching to another environment connects there at once and asks only that one', { options: OPTIONS }, async ($, on) => {
+test('switching to another environment connects there at once, asks only that one and remembers it', { options: OPTIONS }, async ($, on) => {
   const clock = mock.clock(on, { now: Date.parse('2026-11-17T09:30:00Z') })
   const sent: Sent[] = []
-  stubWorld(on, sent)
-  const DIT2 = 'https://agentic-platformnex-portal.dit2.ivedha.dev'
+  const stored: string[] = []
+  on('store.get', () => ({ value: undefined }))
+  on('store.set', (_, e) => {
+    stored.push(JSON.stringify(e))
+
+    return { value: undefined }
+  })
+  stubWorld(on, sent, { pnx: { login: [codeLine(DIT2), APPROVED_LINE] } })
 
   await $.session.start({ cwd: '/w/gateway', surface: 'terminal', isInteractive: true })
   await clock.settle()
@@ -539,18 +536,29 @@ test('switching to another environment connects there at once and asks only that
   await ui.press({ key: 'conn-open' })
   await ui.press({ key: 'env-dit2' })
   sent.length = 0
-  await ui.input({ key: 'setup-key', text: 'pnx_other_test_key_do_not_use' })
+  await ui.press({ key: 'signin-start' })
   await clock.settle()
 
   expect(await ui.find({ type: 'Text', text: /^CONNECTION$/ })).toBeUndefined()
   expect((await ui.find({ type: 'Text', text: /^connected to / }))?.text).toBe('connected to dit2')
   expect(sent.length).toBeGreaterThan(0)
   expect(sent.every(r => r.url.startsWith(`${DIT2}/`))).toBe(true)
-  // A token of its own: the one from the earlier connection is never sent to dit2.
-  expect(sent.some(r => r.url === `${DIT2}/api/catalog/auth/api-key-token`)).toBe(true)
-  // Neither key is ever drawn.
-  expect(JSON.stringify(await ui.drawn())).not.toContain('pnx_other_test_key')
-  expect(JSON.stringify(await ui.drawn())).not.toContain(KEY)
+  expect(stored.join()).toContain(DIT2)
+  await ui.unmount()
+})
+
+test('after a restart it reconnects to the environment last signed in to, not only the configured one', { options: OPTIONS }, async ($, on) => {
+  const clock = mock.clock(on, { now: Date.parse('2026-11-17T09:30:00Z') })
+  const sent: Sent[] = []
+  mock.store(on, { signinBase: DIT2 })
+  stubWorld(on, sent)
+
+  await $.session.start({ cwd: '/w/gateway', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+
+  expect((await ui.find({ type: 'Text', text: /^connected to / }))?.text).toBe('connected to dit2')
+  expect(sent.every(r => r.url.startsWith(`${DIT2}/`))).toBe(true)
   await ui.unmount()
 })
 
@@ -576,50 +584,17 @@ test('disconnect asks first, then goes back to setup and stops asking PlatformNE
   await clock.settle()
 
   expect((await ui.find({ type: 'Text', text: /SET UP PLATFORMNEX/ }))?.text).toBe('SET UP PLATFORMNEX')
-  expect((await ui.find({ type: 'Text', text: /Disconnected/ }))?.text).toBeDefined()
+  expect((await ui.find({ type: 'Text', text: /Signed out/ }))?.text).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /^GATEWAY$/ })).toBeUndefined()
 
   sent.length = 0
   const { text = '' } = await $.command.run({ command: 'pnx-context', args: 'check', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } })
-  expect(text).toMatch(/✗ API key set\s+not set/)
+  expect(text).toMatch(/✗ signed in\s+not signed in/)
   expect(sent).toEqual([])
   await ui.unmount()
 })
 
-test('a saved key that is not a PlatformNEX key goes back to setup and says so, and nothing is sent', { options: { baseUrl: BASE, apiKey: 'not-a-platformnex-key' } }, async ($, on) => {
-  const clock = mock.clock(on, { now: 0 })
-  const sent: Sent[] = []
-  stubWorld(on, sent)
-
-  await $.session.start({ cwd: '/w/gateway', surface: 'terminal', isInteractive: true })
-  await clock.settle()
-  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-
-  expect((await ui.find({ type: 'Text', text: /SET UP PLATFORMNEX/ }))?.text).toBe('SET UP PLATFORMNEX')
-  expect((await ui.find({ type: 'Text', text: /isn't a PlatformNEX key/ }))?.text).toMatch(/✗ The saved API key isn't a PlatformNEX key/)
-  expect(await ui.find({ type: 'Text', text: /^connected to / })).toBeUndefined()
-  expect(sent).toEqual([])
-  await ui.unmount()
-})
-
-test('a key PlatformNEX refuses goes back to setup even with no repository to look up', { options: OPTIONS }, async ($, on) => {
-  const clock = mock.clock(on, { now: 0 })
-  const sent: Sent[] = []
-  stubWorld(on, sent, { scan: '', tokenStatus: 401 })
-
-  await $.session.start({ cwd: '/w/gateway', surface: 'terminal', isInteractive: true })
-  await clock.settle()
-  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-
-  // The key was tried (one sign-in) even though there was nothing to look up.
-  expect(sent.some(r => r.url === `${BASE}/api/catalog/auth/api-key-token`)).toBe(true)
-  expect((await ui.find({ type: 'Text', text: /SET UP PLATFORMNEX/ }))?.text).toBe('SET UP PLATFORMNEX')
-  expect((await ui.find({ type: 'Text', text: /no longer works/ }))?.text).toMatch(/Your API key no longer works on portal\.example\.test/)
-  expect(await ui.find({ type: 'Text', text: /^connected to / })).toBeUndefined()
-  await ui.unmount()
-})
-
-test('a good key with no repository to look up still shows Connected, after one sign-in', { options: OPTIONS }, async ($, on) => {
+test('a sign-in with no repository to look up still shows Connected', { options: OPTIONS }, async ($, on) => {
   const clock = mock.clock(on, { now: 0 })
   const sent: Sent[] = []
   stubWorld(on, sent, { scan: '' })
@@ -630,11 +605,11 @@ test('a good key with no repository to look up still shows Connected, after one 
 
   expect((await ui.find({ type: 'Text', text: /^connected to / }))?.text).toBe('connected to portal.example.test')
   expect((await ui.find({ type: 'Text', text: /No git repository found here/ }))?.text).toBeDefined()
-  expect(sent.map(r => r.url)).toEqual([`${BASE}/api/catalog/auth/api-key-token`])
+  expect(sent).toEqual([])
   await ui.unmount()
 })
 
-test('refresh (r) is a fresh connection: it signs in again and reads everything again', { options: OPTIONS }, async ($, on) => {
+test('refresh (r) reads everything again', { options: OPTIONS }, async ($, on) => {
   const clock = mock.clock(on, { now: Date.parse('2026-11-17T09:30:00Z') })
   const sent: Sent[] = []
   stubWorld(on, sent)
@@ -647,8 +622,6 @@ test('refresh (r) is a fresh connection: it signs in again and reads everything 
   await ui.press({ key: 'refresh' })
   await clock.settle()
 
-  // Not the cached token: a new sign-in with the key, then the lookup again.
-  expect(sent[0]?.url).toBe(`${BASE}/api/catalog/auth/api-key-token`)
   expect(sent.some(r => r.url.includes('/entities/by-repo'))).toBe(true)
   expect((await ui.find({ type: 'Text', text: /^connected to / }))?.text).toBe('connected to portal.example.test')
   await ui.unmount()
@@ -705,51 +678,10 @@ test('the header buttons are icons; the hotkey line shows only where the surface
   await code.unmount()
 })
 
-test('in the terminal the key sits in a box with a connect button beside it, and the button connects', async ($, on) => {
-  const clock = mock.clock(on, { now: 0 })
-  const sent: Sent[] = []
-  stubWorld(on, sent)
-
-  await $.session.start({ cwd: '/w/gateway', surface: 'terminal', isInteractive: true })
-  await clock.settle()
-  const term = await $.ui.mount({ ...PANE, surface: 'terminal' })
-
-  expect((await term.find({ key: 'setup-connect' }))?.text).toBe('connect')
-  // Typed but not submitted: the button uses it.
-  await term.input({ key: 'setup-key', text: 'not a key', kind: 'change' })
-  await term.press({ key: 'setup-connect' })
-  await clock.settle()
-  expect((await term.find({ type: 'Text', text: /doesn't look like a PlatformNEX key/ }))?.text).toBeDefined()
-  await term.unmount()
-
-  // VS Code draws its own button for the field: no second one.
-  const code = await $.ui.mount({ ...PANE, surface: 'vscode' })
-  expect(await code.find({ key: 'setup-connect' })).toBeUndefined()
-  await code.unmount()
-})
-
-test('the API keys address is dim text in the terminal and a short link elsewhere', async ($, on) => {
-  const clock = mock.clock(on, { now: 0 })
-  const sent: Sent[] = []
-  stubWorld(on, sent)
-
-  await $.session.start({ cwd: '/w/gateway', surface: 'terminal', isInteractive: true })
-  await clock.settle()
-
-  const term = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  expect(await term.find({ type: 'Text', text: /\/account\/api-keys$/ })).toMatchObject({ props: { dimColor: true } })
-  expect(await term.find({ type: 'Link' })).toBeUndefined()
-  await term.unmount()
-
-  const code = await $.ui.mount({ ...PANE, surface: 'vscode' })
-  expect((await code.find({ type: 'Link' }))?.text).toMatch(/^↗ open API keys \(Production\)$/)
-  await code.unmount()
-})
-
 test('CHECK shows one summary line, and only what failed with its fix', { options: OPTIONS }, async ($, on) => {
   const clock = mock.clock(on, { now: Date.parse('2026-11-17T09:30:00Z') })
   const sent: Sent[] = []
-  stubWorld(on, sent)
+  stubWorld(on, sent, { logs: [] })
 
   await $.session.start({ cwd: '/w/gateway', surface: 'terminal', isInteractive: true })
   await clock.settle()
@@ -757,11 +689,10 @@ test('CHECK shows one summary line, and only what failed with its fix', { option
   await ui.press({ key: 'check' })
   await clock.settle()
 
-  expect((await ui.find({ key: 'check-group-key' }))?.text).toBe('✓ key')
-  expect((await ui.find({ key: 'check-group-lookup' }))?.text).toBe('✓ lookup')
+  expect((await ui.find({ type: 'Text', text: /^✓ sign-in$/ }))?.text).toBe('✓ sign-in')
+  expect((await ui.find({ type: 'Text', text: /^✓ lookup$/ }))?.text).toBe('✓ lookup')
   // The steps that passed are not listed one by one, and the address is not repeated.
   expect(await ui.find({ type: 'Text', text: /URL set/ })).toBeUndefined()
-  expect(await ui.find({ type: 'Text', text: /key format/ })).toBeUndefined()
   // Every line drawn under the summary is a failure or its fix.
   const fails = await ui.findAll({ type: 'Text', text: /^✗ / })
   const fixes = await ui.findAll({ type: 'Text', text: /^ {2}→ / })
@@ -769,11 +700,10 @@ test('CHECK shows one summary line, and only what failed with its fix', { option
   await ui.unmount()
 })
 
-test('CHECK with a refused key says not ready and names the key, with its fix', { options: OPTIONS }, async ($, on) => {
+test('CHECK says not ready and names what failed, with its fix', { options: OPTIONS }, async ($, on) => {
   const clock = mock.clock(on, { now: Date.parse('2026-11-17T09:30:00Z') })
   const sent: Sent[] = []
-  // The key works for the pane's own reads, then is refused when the check signs in afresh.
-  stubWorld(on, sent, { tokensBeforeRefusal: 1 })
+  stubWorld(on, sent, { byRepoStatus: 404, logs: [] })
 
   await $.session.start({ cwd: '/w/gateway', surface: 'terminal', isInteractive: true })
   await clock.settle()
@@ -782,9 +712,8 @@ test('CHECK with a refused key says not ready and names the key, with its fix', 
   await clock.settle()
 
   expect((await ui.find({ type: 'Text', text: /not ready/ }))?.text).toBe('✗ not ready')
-  expect((await ui.find({ key: 'check-group-key' }))?.text).toBe('✗ key')
-  expect((await ui.find({ type: 'Text', text: /^✗ key accepted/ }))?.text).toMatch(/the API key was not accepted/)
-  expect((await ui.find({ type: 'Text', text: /→ create a new key/ }))?.text).toBeDefined()
+  expect((await ui.find({ type: 'Text', text: /^✗ lookup$/ }))?.text).toBe('✗ lookup')
+  expect((await ui.find({ type: 'Text', text: /→ ask the PlatformNEX team/ }))?.text).toBeDefined()
   await ui.unmount()
 })
 
@@ -971,14 +900,13 @@ test('a very broad folder is searched only so far, so a refresh never hangs on i
 test('a refresh still running for the old connection never shows its data after a switch', { options: OPTIONS }, async ($, on) => {
   const clock = mock.clock(on, { now: Date.parse('2026-11-17T09:30:00Z') })
   const sent: Sent[] = []
-  const DIT2 = 'https://agentic-platformnex-portal.dit2.ivedha.dev'
   const web = { ...BY_REPO.data.items[0], entityRef: 'component:default/web', name: 'web', title: 'Web' }
   let release = (): void => undefined
   const until = new Promise<void>(resolve => {
     release = resolve
   })
   // The second scan is the ⟳ refresh below, still with the old connection: it waits until the switch is done.
-  stubWorld(on, sent, { holdScan: { scan: 2, until }, byRepoAt: { [DIT2]: { success: true, data: { items: [web] } } } })
+  stubWorld(on, sent, { holdScan: { scan: 2, until }, byRepoAt: { [DIT2]: { success: true, data: { items: [web] } } }, pnx: { login: [codeLine(DIT2), APPROVED_LINE] } })
 
   await $.session.start({ cwd: '/w/gateway', surface: 'terminal', isInteractive: true })
   await clock.settle()
@@ -988,7 +916,7 @@ test('a refresh still running for the old connection never shows its data after 
   await ui.press({ key: 'refresh' })
   await ui.press({ key: 'conn-open' })
   await ui.press({ key: 'env-dit2' })
-  await ui.input({ key: 'setup-key', text: 'pnx_other_test_key_do_not_use' })
+  await ui.press({ key: 'signin-start' })
   await clock.settle()
   // The old refresh ends now, with the old environment's answer.
   release()
@@ -1000,7 +928,7 @@ test('a refresh still running for the old connection never shows its data after 
   await ui.unmount()
 })
 
-test('a worker still looking for pnx when the connection is dropped never starts with the old key', { options: OPTIONS }, async ($, on) => {
+test('a worker still looking for pnx when the connection is dropped never starts with the old sign-in', { options: OPTIONS }, async ($, on) => {
   const clock = mock.clock(on, { now: Date.parse('2026-11-17T09:30:00Z') })
   const sent: Sent[] = []
   const spawned: (readonly string[])[] = []
@@ -1009,9 +937,12 @@ test('a worker still looking for pnx when the connection is dropped never starts
     release = resolve
   })
   // pnx is there and new enough, but the lookup answers only after Disconnect.
-  stubWorld(on, sent, { spawned, findPnx: { stdout: JSON.stringify({ cli: '/pnx/cli.js', version: MIN_PNX }), until } })
+  // The first lookup is the one that connects; the worker's, at the next tick, waits.
+  stubWorld(on, sent, { spawned, findPnx: { stdout: PNX_OK, until, free: 1 } })
 
   await $.session.start({ cwd: '/w/gateway', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+  await clock.advance(20_000)
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   await ui.press({ key: 'conn-open' })
   await ui.press({ key: 'disconnect' })
@@ -1025,69 +956,14 @@ test('a worker still looking for pnx when the connection is dropped never starts
   await ui.unmount()
 })
 
-test('a key PlatformNEX refuses is not retried for dev cycles', { options: OPTIONS }, async ($, on) => {
-  const clock = mock.clock(on, { now: Date.parse('2026-11-17T09:30:00Z') })
-  const sent: Sent[] = []
-  const spawned: (readonly string[])[] = []
-  stubWorld(on, sent, { scan: '', tokenStatus: 401, spawned, findPnx: { stdout: JSON.stringify({ cli: '/pnx/cli.js', version: MIN_PNX }), until: Promise.resolve() } })
+// ---- Sign in (single sign-on through pnx). ----
 
-  await $.session.start({ cwd: '/w/gateway', surface: 'terminal', isInteractive: true })
-  await clock.settle()
-  // At most the one start made before the first refresh found the key refused.
-  const before = spawned.length
-  expect(before).toBeLessThanOrEqual(1)
-
-  // Well past the worker's retry wait, with a refresh every 15 seconds.
-  await clock.advance(3 * 60_000)
-  expect(spawned.length).toBe(before)
-})
-
-test('a saved key in any pnx_ form counts as set', { options: { baseUrl: BASE, apiKey: 'pnx_test.key+with=other/chars' } }, async ($, on) => {
-  const clock = mock.clock(on, { now: Date.parse('2026-11-17T09:30:00Z') })
-  const sent: Sent[] = []
-  stubWorld(on, sent)
-
-  await $.session.start({ cwd: '/w/gateway', surface: 'terminal', isInteractive: true })
-  await clock.settle()
-  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-
-  expect((await ui.find({ type: 'Text', text: /^connected to / }))?.text).toBe('connected to portal.example.test')
-  await ui.unmount()
-})
-
-test('in the terminal, connect can be pressed again after a failed try without typing again', { options: { baseUrl: BASE } }, async ($, on) => {
-  const clock = mock.clock(on, { now: 0 })
-  const sent: Sent[] = []
-  stubWorld(on, sent, { tokenStatus: 401 })
-
-  await $.session.start({ cwd: '/w/gateway', surface: 'terminal', isInteractive: true })
-  await clock.settle()
-  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  await ui.input({ key: 'setup-key', text: 'pnx_refused_test_key_do_not_use', kind: 'change' })
-
-  await ui.press({ key: 'setup-connect' })
-  await clock.settle()
-  await ui.press({ key: 'setup-connect' })
-  await clock.settle()
-
-  // Both presses tried the key: one sign-in each.
-  expect(sent.filter(r => r.url.endsWith('/auth/api-key-token')).length).toBe(2)
-  await ui.unmount()
-})
-
-// ---- Sign in (single sign-on through pnx). pnx is faked: its login prints events, its token prints a short token. ----
-
-const SIGNIN_OPTIONS = { baseUrl: BASE }
 const NOW = Date.parse('2026-11-17T09:30:00Z')
-const PNX_OK = JSON.stringify({ cli: '/pnx/cli.js', version: '0.1.20' })
-const FIND_OK = { stdout: PNX_OK, until: Promise.resolve() }
-const TOKEN_A = 'sso-access-token-AAAAAAAAAAAA'
 const DEVICE_SECRET = 'pnxd_device_secret_value'
 const REFRESH_SECRET = 'pnxr_refresh_secret_value'
-const tokenLine = (token: string, endsAt: number) => JSON.stringify({ accessToken: token, expiresAt: new Date(endsAt).toISOString() })
-const SIGNED_OUT_LINE = JSON.stringify({ error: 'signed_out' })
 // pnx puts extra fields in its lines here on purpose: none of them may reach the screen, the state or a log.
-const CODE_LINE = `${JSON.stringify({ event: 'code', userCode: 'ABCD-1234', verificationUri: `${BASE}/account/device-login`, verificationUriComplete: `${BASE}/account/device-login?code=ABCD-1234`, expiresIn: 600, deviceCode: DEVICE_SECRET })}\n`
+const codeLine = (base: string) => `${JSON.stringify({ event: 'code', userCode: 'ABCD-1234', verificationUri: `${base}/account/device-login`, verificationUriComplete: `${base}/account/device-login?code=ABCD-1234`, expiresIn: 600, deviceCode: DEVICE_SECRET })}\n`
+const CODE_LINE = codeLine(BASE)
 const APPROVED_LINE = `${JSON.stringify({ event: 'approved', email: 'me@example.test', sessionExpiresAt: '2026-11-18T09:30:00Z', refreshToken: REFRESH_SECRET })}\n`
 const errorLine = (code: string) => `${JSON.stringify({ event: 'error', code, message: 'text from pnx that is never shown' })}\n`
 const gate = () => {
@@ -1099,24 +975,23 @@ const gate = () => {
   return { until, release }
 }
 
-test('setup offers Sign in first and the API key below it, unchanged', { options: SIGNIN_OPTIONS }, async ($, on) => {
+test('setup offers Sign in, and no API key', { options: OPTIONS }, async ($, on) => {
   const clock = mock.clock(on, { now: NOW })
   const sent: Sent[] = []
-  stubWorld(on, sent)
+  stubWorld(on, sent, { signedOut: true })
 
   await $.session.start({ cwd: '/w/gateway', surface: 'terminal', isInteractive: true })
   await clock.settle()
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
 
   expect((await ui.find({ key: 'signin-start' }))?.text).toBe('Sign in')
-  expect((await ui.find({ type: 'Text', text: /^Or use an API key$/ }))?.text).toBe('Or use an API key')
-  expect(await ui.find({ key: 'setup-key' })).toBeDefined()
-  expect((await ui.find({ type: 'Text', text: /^1  Create an API key$/ }))?.text).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /API key/ })).toBeUndefined()
+  expect(await ui.find({ key: 'setup-key' })).toBeUndefined()
   expect(sent).toEqual([])
   await ui.unmount()
 })
 
-test('Sign in shows the link, the code and a countdown, then connects as the person, with no key and no secret kept', { options: SIGNIN_OPTIONS }, async ($, on) => {
+test('Sign in shows the link, the code and a countdown, then connects as the person, with no key and no secret kept', { options: OPTIONS }, async ($, on) => {
   const clock = mock.clock(on, { now: NOW })
   const sent: Sent[] = []
   const spawned: (readonly string[])[] = []
@@ -1167,11 +1042,10 @@ test('Sign in shows the link, the code and a countdown, then connects as the per
   expect((await ui.find({ type: 'Text', text: /^connected to / }))?.text).toBe('connected to portal.example.test')
   expect((await ui.find({ type: 'Text', text: /connected as/ }))?.text).toBe('connected as me@example.test via sign-in')
   expect((await ui.find({ type: 'Text', text: /^GATEWAY$/ }))?.text).toBe('GATEWAY')
-  // The token came from pnx; no key was traded, and nothing else carried an Authorization.
-  expect(sent.some(r => r.url.endsWith('/auth/api-key-token'))).toBe(false)
+  // The token came from pnx, and nothing else carried an Authorization.
   expect(sent.length).toBeGreaterThan(0)
   expect(sent.every(r => r.headers['Authorization'] === `Bearer ${TOKEN_A}`)).toBe(true)
-  // No key is saved or cleared: the plugin's settings are not rewritten.
+  // The plugin's settings are not rewritten.
   expect(runs.some(a => a.includes('configure'))).toBe(false)
 
   // Dev cycles start without any key: pnx reads the sign-in itself.
@@ -1186,7 +1060,7 @@ test('Sign in shows the link, the code and a countdown, then connects as the per
   await ui.unmount()
 })
 
-test('Cancel ends the sign-in at once and goes back to the choice', { options: SIGNIN_OPTIONS }, async ($, on) => {
+test('Cancel ends the sign-in at once and goes back to the choice', { options: OPTIONS }, async ($, on) => {
   const clock = mock.clock(on, { now: NOW })
   const sent: Sent[] = []
   const never = gate()
@@ -1211,11 +1085,11 @@ test('Cancel ends the sign-in at once and goes back to the choice', { options: S
 
 for (const [name, line, text] of [
   ['denied in the portal', errorLine('denied'), /Sign-in was denied/],
-  ['not available on this server (off)', errorLine('off'), /Sign in is not available here yet\. Use an API key\./],
+  ['not available on this server (off)', errorLine('off'), /Sign in is not turned on for this environment/],
   ['the code ran out', errorLine('expired'), /The code ran out/],
   ['no credential store', errorLine('store'), /secure credential store/],
 ] as const) {
-  test(`a sign-in that ends as ${name} says so, offers the API key and never shows pnx's own text`, { options: SIGNIN_OPTIONS }, async ($, on) => {
+  test(`a sign-in that ends as ${name} says so and never shows pnx's own text`, { options: OPTIONS }, async ($, on) => {
     const clock = mock.clock(on, { now: NOW })
     const sent: Sent[] = []
     stubWorld(on, sent, { findPnx: FIND_OK, pnx: { login: [CODE_LINE, line], loginExit: 1, tokens: [SIGNED_OUT_LINE] } })
@@ -1228,15 +1102,14 @@ for (const [name, line, text] of [
 
     expect((await ui.find({ type: 'Text', text: /^✗ / }))?.text).toMatch(text)
     expect(JSON.stringify(await ui.drawn())).not.toContain('text from pnx that is never shown')
-    // Not connected; Sign in can be pressed again and the key field is still there.
+    // Not connected; Sign in can be pressed again.
     expect(await ui.find({ type: 'Text', text: /^connected to / })).toBeUndefined()
     expect((await ui.find({ key: 'signin-start' }))?.text).toBe('Sign in')
-    expect(await ui.find({ key: 'setup-key' })).toBeDefined()
     await ui.unmount()
   })
 }
 
-test('a sign-in that ends without an approval (pnx exits 0 without the event) is a failure, not a connection', { options: SIGNIN_OPTIONS }, async ($, on) => {
+test('a sign-in that ends without an approval (pnx exits 0 without the event) is a failure, not a connection', { options: OPTIONS }, async ($, on) => {
   const clock = mock.clock(on, { now: NOW })
   const sent: Sent[] = []
   stubWorld(on, sent, { findPnx: FIND_OK, pnx: { login: [CODE_LINE], loginExit: 0, tokens: [SIGNED_OUT_LINE, tokenLine(TOKEN_A, NOW + 600_000)] } })
@@ -1252,7 +1125,7 @@ test('a sign-in that ends without an approval (pnx exits 0 without the event) is
   await ui.unmount()
 })
 
-test('without pnx, Sign in says so and points to the API key; nothing is started', { options: SIGNIN_OPTIONS }, async ($, on) => {
+test('without pnx, Sign in says so; nothing is started', { options: OPTIONS }, async ($, on) => {
   const clock = mock.clock(on, { now: NOW })
   const sent: Sent[] = []
   const spawned: (readonly string[])[] = []
@@ -1264,13 +1137,12 @@ test('without pnx, Sign in says so and points to the API key; nothing is started
   await ui.press({ key: 'signin-start' })
   await clock.settle()
 
-  expect((await ui.find({ type: 'Text', text: /^✗ / }))?.text).toMatch(/not installed.*API key/)
-  expect(await ui.find({ key: 'setup-key' })).toBeDefined()
+  expect((await ui.find({ type: 'Text', text: /^✗ / }))?.text).toMatch(/not installed/)
   expect(spawned.some(a => a[2] === 'login')).toBe(false)
   await ui.unmount()
 })
 
-test('a sign-in made earlier connects again at start; its token is kept until a minute before it ends', { options: SIGNIN_OPTIONS }, async ($, on) => {
+test('a sign-in made earlier connects again at start; its token is kept until a minute before it ends', { options: OPTIONS }, async ($, on) => {
   const clock = mock.clock(on, { now: NOW })
   const sent: Sent[] = []
   const runs: (readonly string[])[] = []
@@ -1284,7 +1156,6 @@ test('a sign-in made earlier connects again at start; its token is kept until a 
   // After a restart nobody tells the pane an email: connected, not "as" anyone.
   expect((await ui.find({ type: 'Text', text: /via sign-in/ }))?.text).toBe('connected via sign-in')
   expect(tokenRuns()).toBe(1)
-  expect(sent.some(r => r.url.endsWith('/auth/api-key-token'))).toBe(false)
 
   // Still fresh at 3 minutes (the detail is read again after 2): the same token, no new pnx call.
   await clock.advance(180_000)
@@ -1292,7 +1163,7 @@ test('a sign-in made earlier connects again at start; its token is kept until a 
   await ui.unmount()
 })
 
-test('when the sign-in has ended, the pane goes back to setup and says "Your sign-in ended. Sign in again."', { options: SIGNIN_OPTIONS }, async ($, on) => {
+test('when the sign-in has ended, the pane goes back to setup and says "Your sign-in ended. Sign in again."', { options: OPTIONS }, async ($, on) => {
   const clock = mock.clock(on, { now: NOW })
   const sent: Sent[] = []
   stubWorld(on, sent, { findPnx: FIND_OK, pnx: { tokens: [tokenLine(TOKEN_A, NOW + 600_000), SIGNED_OUT_LINE] } })
@@ -1312,7 +1183,7 @@ test('when the sign-in has ended, the pane goes back to setup and says "Your sig
   await ui.unmount()
 })
 
-test('Disconnect in sign-in mode runs pnx logout, clears the pane and does not touch a saved key', { options: SIGNIN_OPTIONS }, async ($, on) => {
+test('Disconnect runs pnx logout, clears the pane and leaves the plugin settings alone', { options: OPTIONS }, async ($, on) => {
   const clock = mock.clock(on, { now: NOW })
   const sent: Sent[] = []
   const runs: (readonly string[])[] = []
@@ -1333,12 +1204,12 @@ test('Disconnect in sign-in mode runs pnx logout, clears the pane and does not t
   expect((await ui.find({ type: 'Text', text: /SET UP PLATFORMNEX/ }))?.text).toBe('SET UP PLATFORMNEX')
   expect((await ui.find({ type: 'Text', text: /Signed out/ }))?.text).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /^GATEWAY$/ })).toBeUndefined()
-  // Neither the plugin's settings nor anything else was rewritten for a key.
+  // The plugin's settings are not rewritten.
   expect(runs.some(a => a.includes('configure'))).toBe(false)
   await ui.unmount()
 })
 
-test('Disconnect says so when pnx could not end the sign-in', { options: SIGNIN_OPTIONS }, async ($, on) => {
+test('Disconnect says so when pnx could not end the sign-in', { options: OPTIONS }, async ($, on) => {
   const clock = mock.clock(on, { now: NOW })
   const sent: Sent[] = []
   stubWorld(on, sent, { findPnx: FIND_OK, pnx: { tokens: [tokenLine(TOKEN_A, NOW + 600_000)], logout: 'something went wrong\n' } })
@@ -1356,29 +1227,8 @@ test('Disconnect says so when pnx could not end the sign-in', { options: SIGNIN_
   await ui.unmount()
 })
 
-test('the API key path is untouched: it still trades the key, and the worker still gets it', { options: OPTIONS }, async ($, on) => {
-  const clock = mock.clock(on, { now: NOW })
-  const sent: Sent[] = []
-  const spawned: (readonly string[])[] = []
-  const spawnEnv: (Record<string, string> | undefined)[] = []
-  stubWorld(on, sent, { spawned, spawnEnv, findPnx: { stdout: JSON.stringify({ cli: '/pnx/cli.js', version: MIN_PNX }), until: Promise.resolve() } })
-
-  await $.session.start({ cwd: '/w/gateway', surface: 'terminal', isInteractive: true })
-  await clock.settle()
-  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-
-  expect((await ui.find({ type: 'Text', text: /^connected to / }))?.text).toBe('connected to portal.example.test')
-  expect(await ui.find({ type: 'Text', text: /via sign-in/ })).toBeUndefined()
-  expect(sent.some(r => r.url.endsWith('/auth/api-key-token'))).toBe(true)
-  // pnx 0.1.18 is enough for the key.
-  const worker = spawned.findIndex(a => a[2] === 'claude')
-  expect(worker).toBeGreaterThanOrEqual(0)
-  expect(spawnEnv[worker]).toEqual({ PNX_CATALOG_URL: `${BASE}/api/catalog`, PNX_API_KEY: KEY })
-  await ui.unmount()
-})
-
 // A pnx that has `pnx activity`, and what the fake one prints.
-const NEW_PNX = JSON.stringify({ cli: '/pnx/cli.js', version: '0.1.19' })
+const NEW_PNX = JSON.stringify({ cli: '/pnx/cli.js', version: '0.1.20' })
 const ACTIVITY_AT = '2026-11-17T09:20:00Z'
 const activityOf = (state: string, extra: Record<string, unknown> = {}) =>
   JSON.stringify({
@@ -1577,22 +1427,6 @@ test('Dev cycles says so when nothing runs, and its label has no badge', { optio
   await ui.unmount()
 })
 
-test('with a pnx older than 0.1.19 the view asks for an update and never runs activity, and still shows no teammate run', { options: OPTIONS }, async ($, on) => {
-  const clock = mock.clock(on, { now: Date.parse('2026-11-17T09:30:00Z') })
-  const ran: (readonly string[])[] = []
-  stubWorld(on, [], { findPnx: { stdout: JSON.stringify({ cli: '/pnx/cli.js', version: MIN_PNX }), until: Promise.resolve() }, activity: () => activityOf('running'), ran, live: LIVE })
-  await startPolling(() => $.session.start({ cwd: '/w/gateway', surface: 'terminal', isInteractive: true }), clock)
-  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  await ui.press({ key: 'view-dev' })
-  await clock.settle()
-
-  expect((await ui.find({ type: 'Text', text: /Update pnx/ }))?.text).toBe('Update pnx for the live log on this machine')
-  expect(await ui.find({ type: 'Text', text: /Teammate change/ })).toBeUndefined()
-  expect(await ui.find({ type: 'Text', text: /Add retry/ })).toBeUndefined()
-  expect(ran).toEqual([])
-  await ui.unmount()
-})
-
 test('a job seen running that then fails: one notice line, a ✕ badge on the Dev cycles label until the view is opened', { options: OPTIONS }, async ($, on) => {
   const clock = mock.clock(on, { now: Date.parse('2026-11-17T09:30:00Z') })
   let state = 'running'
@@ -1644,12 +1478,12 @@ test('anything odd in pnx output is never drawn: junk, a seeded token, an error 
 test('a configured address that is not built in is offered and picked, not replaced by production', { options: { baseUrl: 'https://portal.other.example' } }, async ($, on) => {
   const clock = mock.clock(on, { now: 0 })
   const sent: Sent[] = []
-  stubWorld(on, sent)
+  stubWorld(on, sent, { signedOut: true })
   await $.session.start({ cwd: '/w/gateway', surface: 'terminal', isInteractive: true })
   await clock.settle()
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
 
   expect(await ui.find({ key: 'env-own' })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: /portal\.other\.example\/account\/api-keys/ })).toBeDefined()
+  expect((await ui.find({ key: 'env-own' }))?.text).toMatch(/portal\.other\.example/)
   await ui.unmount()
 })
