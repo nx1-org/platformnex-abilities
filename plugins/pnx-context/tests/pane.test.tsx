@@ -1640,3 +1640,16 @@ test('anything odd in pnx output is never drawn: junk, a seeded token, an error 
   expect(await ui.find({ type: 'Text', text: /Bearer|ghp_|pnx_secret/ })).toBeUndefined()
   await ui.unmount()
 })
+
+test('a configured address that is not built in is offered and picked, not replaced by production', { options: { baseUrl: 'https://portal.other.example' } }, async ($, on) => {
+  const clock = mock.clock(on, { now: 0 })
+  const sent: Sent[] = []
+  stubWorld(on, sent)
+  await $.session.start({ cwd: '/w/gateway', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+
+  expect(await ui.find({ key: 'env-own' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /portal\.other\.example\/account\/api-keys/ })).toBeDefined()
+  await ui.unmount()
+})

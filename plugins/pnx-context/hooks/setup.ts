@@ -10,12 +10,21 @@ export const ENVIRONMENTS = [
   { id: 'dit2', label: 'dit2', base: 'https://agentic-platformnex-portal.dit2.ivedha.dev' },
 ] as const
 
-export type EnvironmentId = (typeof ENVIRONMENTS)[number]['id']
+/** `own` is the address set in the plugin's settings, when it is not one of the built-in ones. */
+export type EnvironmentId = (typeof ENVIRONMENTS)[number]['id'] | 'own'
+export type Environment = { id: EnvironmentId; label: string; base: string }
+
+/** The environments the pane offers: the built-in ones, plus the configured address (already checked) when it is another one. */
+export function environmentsFor(configured: string | undefined): readonly Environment[] {
+  if (configured === undefined || ENVIRONMENTS.some(e => e.base === configured)) return ENVIRONMENTS
+
+  return [...ENVIRONMENTS, { id: 'own', label: configured.replace(/^https:\/\//, ''), base: configured }]
+}
 
 /** Which offered environment an address is, or undefined for another one. */
-export const environmentOf = (base: string | undefined): EnvironmentId | undefined => ENVIRONMENTS.find(e => e.base === base)?.id
+export const environmentOf = (base: string | undefined, offered: readonly Environment[] = ENVIRONMENTS): EnvironmentId | undefined => offered.find(e => e.base === base)?.id
 
-export const baseOf = (id: EnvironmentId): string => ENVIRONMENTS.find(e => e.id === id)?.base ?? ENVIRONMENTS[0].base
+export const baseOf = (id: EnvironmentId, offered: readonly Environment[] = ENVIRONMENTS): string => offered.find(e => e.id === id)?.base ?? ENVIRONMENTS[0].base
 
 /** The portal page where a person creates an API key. */
 export const apiKeysUrl = (base: string): string => `${base}/account/api-keys`

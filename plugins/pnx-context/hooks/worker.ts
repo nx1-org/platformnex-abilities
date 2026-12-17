@@ -143,7 +143,7 @@ export function parseNeeds(stdout: string | undefined): Needs | undefined {
 
 const NODE_FIX = 'install Node.js 20 or newer from nodejs.org, then press k'
 
-const SIGN_IN = 'gcloud auth login, then gcloud auth application-default login'
+export const SIGN_IN = 'gcloud auth login, then gcloud auth application-default login'
 
 /** How to get pnx when it is missing or too old, from what pnx-fast-dev said about its last try. */
 function pnxFix(needs: Needs, isMissing: boolean): string {

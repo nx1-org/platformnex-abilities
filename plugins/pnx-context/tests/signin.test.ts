@@ -136,6 +136,20 @@ test('says why sign in cannot start when pnx is missing or too old, and never fa
   expect(pnxProblem({ cli: '/p/cli.js', version: '0.1.20' })).toBeUndefined()
 })
 
+test('says what to fix when pnx-fast-dev could not get pnx', () => {
+  const needs = { node: '22.1.0', git: true, gh: true, ghSignedIn: true, fastDevRan: true, problem: '', released: '' }
+  const old = { cli: '/p/cli.js', version: '0.1.19' }
+  const say = (over: Partial<typeof needs>) => pnxProblem(old, { ...needs, ...over })
+  expect(say({ problem: 'auth' })).toMatch(/gcloud auth login/)
+  expect(say({ problem: 'access' })).toMatch(/Ask a PlatformNEX admin/)
+  expect(say({ problem: 'network' })).toMatch(/VPN/)
+  expect(say({ problem: 'install' })).toMatch(/install\.log/)
+  expect(say({ node: '18.0.0' })).toMatch(/Node\.js 20 or newer \(this is 18\.0\.0\)/)
+  expect(say({ released: '0.1.19' })).toMatch(/isn't released yet/)
+  expect(say({ fastDevRan: false })).toMatch(/pnx-fast-dev is on/)
+  expect(say({})).toMatch(/next start.*API key/)
+})
+
 test('asks pnx-fast-dev for the pnx that sign in needs', () => {
   expect(wantPnx(MIN_PNX_SIGNIN)).toContain(`'0.1.20'`)
 })

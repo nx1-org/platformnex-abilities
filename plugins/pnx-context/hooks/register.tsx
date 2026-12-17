@@ -40,7 +40,7 @@ import {
 import { badge, devStatus, logLines, rowOf, visibleJobs } from './devcycle'
 import { POLL_MS, forgetDevCycles, pollDevCycles, pollSoon, readDevCycles } from './devcyclePoll'
 import { OWN_PREFIX, handoffUrl, parseAsk, pickActiveMatch, pushAsk, scrub } from './skills'
-import { ENVIRONMENTS, FIND_CLAUDE, PLUGIN_ID, apiKeysUrl, baseOf, configureInput, environmentOf, extractKey, type EnvironmentId } from './setup'
+import { ENVIRONMENTS, FIND_CLAUDE, PLUGIN_ID, apiKeysUrl, configureInput, environmentOf, environmentsFor, extractKey, type Environment, type EnvironmentId } from './setup'
 import { LOGIN_START, MIN_PNX_SIGNIN, SIGNED_OUT, countdown, deviceName, endLoginState, isSignedOutLine, lineSplitter, loginArgv, loginView, logoutArgv, nextLoginState, parseLoginLine, pnxProblem, type LoginState } from './signin'
 import { ALREADY_RUNNING_EXIT, FIND_DEVICE, FIND_NEEDS, FIND_PNX, MIN_PNX, MISSING_RETRY_MS, RETRY_MS, WANT_PNX, catalogUrlOf, devCycleSteps, endedNote, isAtLeast, isTakingJobs, lineNote, parseDeviceId, parseFind, parseNeeds, sessionEndAction, wantPnx } from './worker'
 import type { Ask, Asks, CheckGroup, ClaudeCode, Data, Match, Release, RepoView, SigninView, Ui, View } from '../types'
@@ -417,7 +417,7 @@ const setupDone = ($: EngineInterface, text: string) => update($, ui, u => ({ ..
  * Setup from the pane: checks the pasted key with the chosen PlatformNEX, then saves it and the address the way
  * `claude plugin configure --values-stdin` does (the key only on stdin). The key is never kept in state, shown or logged.
  */
-const saveKey = async ($: EngineInterface, pasted: string, env: EnvironmentId, previous?: Cfg): Promise<boolean> => {
+const saveKey = async ($: EngineInterface, pasted: string, env: Environment, previous?: Cfg): Promise<boolean> => {
   await update($, ui, u => ({ ...u, setupDone: [] }))
   const key = extractKey(pasted)
   if (key === undefined) {
@@ -425,8 +425,7 @@ const saveKey = async ($: EngineInterface, pasted: string, env: EnvironmentId, p
 
     return false
   }
-  const base = baseOf(env)
-  const label = ENVIRONMENTS.find(e => e.id === env)?.label ?? env
+  const { base, label } = env
   await setupNote($, `Checking the key with ${label}…`, 'info', true)
   try {
     const accepted = (await checkAccess($, { mode: 'key', base, key })).find(s => s.label === 'key accepted')
@@ -486,9 +485,8 @@ const findPnx = ($: EngineInterface) =>
  * the code while the person signs in and approves there, then connects with the sign-in. The plugin never sees the device code, a refresh token or a key: only pnx's
  * own events (the short code, the link, who signed in) and, later, short-lived access tokens from `pnx token`.
  */
-const startSignin = async ($: EngineInterface, env: EnvironmentId, previous?: Cfg): Promise<boolean> => {
+const startSignin = async ($: EngineInterface, base: string, previous?: Cfg): Promise<boolean> => {
   if (signinRun !== undefined) return false
-  const base = baseOf(env)
   let isCancelled = false
   let stopChild: (() => void) | undefined
   const run = {
@@ -502,12 +500,13 @@ const startSignin = async ($: EngineInterface, env: EnvironmentId, previous?: Cf
   try {
     const found = await findPnx($)
     if (isCancelled) return false
-    const problem = pnxProblem(found)
     const cli = found.cli
-    if (problem !== undefined || cli === undefined) {
+    if (pnxProblem(found) !== undefined || cli === undefined) {
       // Tells pnx-fast-dev which pnx is needed, so it checks at the next start.
       await $.process.run(['node', '-e', wantPnx(MIN_PNX_SIGNIN)], { timeoutMs: 10_000 }).catch(() => undefined)
-      await showSignin($, { phase: 'failed', message: problem ?? 'Sign in needs pnx.' })
+      // Why pnx is not there, from pnx-fast-dev's last try, so the person knows what to fix.
+      const needs = await $.process.run(['node', '-e', FIND_NEEDS], { timeoutMs: 30_000 }).then(r => parseNeeds(r.stdout)).catch(() => undefined)
+      if (!isCancelled) await showSignin($, { phase: 'failed', message: pnxProblem(found, needs) ?? 'Sign in needs pnx.' })
 
       return false
     }
@@ -1137,20 +1136,23 @@ export const register: Register = (on, options) => {
       </Box>
     )
 
+    // The built-in environments, plus the address in the plugin's settings when it is another one.
+    const offered = environmentsFor(safeBaseUrl(urlOf(options)))
     // Pick an environment, open its API keys page, paste a key and connect: the first setup, and a switch from the
     // connection in use (`previous`), which stays as it is unless the new key is accepted and saved.
     const setupForm = (env: EnvironmentId, previous: Cfg | undefined, why?: string) => {
+      const chosen = offered.find(e => e.id === env) ?? offered[0]!
       // What the person did here last wins; else why the saved key does not connect.
       const note = u.setupNote ?? (why === undefined ? undefined : { text: why, tone: 'error' as const })
       // Enter in the field and the connect button both land here; once connected the check runs by itself. draftKey is
       // kept: after a failed try the field still shows the key, so connect can be pressed again.
       const connect = (value: string) => {
         if (u.setupBusy === true || value.trim() === '') return
-        void saveKey($, value, env, previous).then(isSaved => (isSaved ? runCheck($, checkOptions()) : undefined)).catch(() => undefined)
+        void saveKey($, value, chosen, previous).then(isSaved => (isSaved ? runCheck($, checkOptions()) : undefined)).catch(() => undefined)
       }
       const connectLabel = u.setupBusy === true ? 'checking…' : 'connect'
       const s = u.signin
-      const startSigninNow = () => void startSignin($, env, previous).then(isSaved => (isSaved ? runCheck($, checkOptions()) : undefined)).catch(() => undefined)
+      const startSigninNow = () => void startSignin($, chosen.base, previous).then(isSaved => (isSaved ? runCheck($, checkOptions()) : undefined)).catch(() => undefined)
       const signinBlock = (
         <Box flexDirection="column">
           {(s === undefined || s.phase === 'failed') && (
@@ -1161,7 +1163,7 @@ export const register: Register = (on, options) => {
               <Text dimColor>with your PlatformNEX account</Text>
             </Box>
           )}
-          {s?.phase === 'failed' && <Text color="error">{cap(`✗ ${s.message ?? 'Sign-in did not finish.'}`, inner * 3)}</Text>}
+          {s?.phase === 'failed' && <Text color="error">{cap(`✗ ${s.message ?? 'Sign-in did not finish.'}`, inner * 8)}</Text>}
           {s?.phase === 'starting' && (
             <Box flexDirection="row" gap={1} alignItems="center">
               <Text dimColor>{s.message ?? 'Starting sign-in…'}</Text>
@@ -1201,7 +1203,7 @@ export const register: Register = (on, options) => {
         <Box flexDirection="column">
           <Box flexDirection="row" gap={1} flexWrap="wrap">
             <Text dimColor>Environment:</Text>
-            {ENVIRONMENTS.map(e => (
+            {offered.map(e => (
               <Button key={`env-${e.id}`} {...(e.id === env ? {} : { plain: true as const })} onPress={act(() => update($, ui, x => ({ ...x, setupEnv: e.id, setupNote: undefined, setupDone: undefined })))}>
                 {`${e.id === env ? '●' : '○'} ${e.label}`}
               </Button>
@@ -1215,9 +1217,9 @@ export const register: Register = (on, options) => {
             {isTerminal ? (
               // The address once, dim so it reads as secondary. A Link can't be dimmed, so it is plain text here: most
               // terminals (VS Code's, Windows Terminal) still make an address clickable themselves.
-              <Text dimColor>{apiKeysUrl(baseOf(env))}</Text>
+              <Text dimColor>{apiKeysUrl(chosen.base)}</Text>
             ) : (
-              <Link href={apiKeysUrl(baseOf(env))}>{`↗ open API keys (${ENVIRONMENTS.find(e => e.id === env)?.label ?? env})`}</Link>
+              <Link href={apiKeysUrl(chosen.base)}>{`↗ open API keys (${chosen.label})`}</Link>
             )}
           </Box>
           <Text> </Text>
@@ -1281,7 +1283,7 @@ export const register: Register = (on, options) => {
 
     if (d.status === 'unconfigured' || cfg === undefined || isKeyRefused) {
       // The environment picked here, else the key's or the saved address's, else production.
-      const env: EnvironmentId = u.setupEnv ?? environmentOf(cfg?.base ?? safeBaseUrl(urlOf(options))) ?? 'prod'
+      const env: EnvironmentId = u.setupEnv ?? environmentOf(cfg?.base ?? safeBaseUrl(urlOf(options)), offered) ?? 'prod'
       const why = isKeyRefused
         ? `Your API key no longer works on ${labelOf(cfg.base)} (expired or revoked). Create a new one and paste it here.`
         : isSavedKeyMalformed
@@ -1740,7 +1742,7 @@ export const register: Register = (on, options) => {
                 {lead('q', 'close')}
               </Button>,
               <Box flexDirection="column">
-                {setupForm(u.setupEnv ?? environmentOf(cfg.base) ?? 'prod', cfg)}
+                {setupForm(u.setupEnv ?? environmentOf(cfg.base, offered) ?? 'prod', cfg)}
                 <Text> </Text>
                 {u.confirmDisconnect === true ? (
                   <Box flexDirection="column">

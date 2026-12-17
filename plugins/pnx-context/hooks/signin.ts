@@ -5,7 +5,7 @@
  */
 
 import type { SigninView } from '../types'
-import { catalogUrlOf, isAtLeast } from './worker'
+import { SIGN_IN, catalogUrlOf, isAtLeast, type Needs } from './worker'
 
 /** The first pnx with `pnx login`, `pnx token` and `pnx logout`. */
 export const MIN_PNX_SIGNIN = '0.1.20'
@@ -157,12 +157,27 @@ export function loginView(state: LoginState, at: number): SigninView {
   return { phase: 'starting', at, message: state.phase === 'approved' ? 'Approved. Finishing…' : undefined }
 }
 
-/** Why sign in can't start with this pnx, or undefined when it can. */
-export function pnxProblem(found: { cli?: string; version?: string }): string | undefined {
-  if (found.cli === undefined) return 'Sign in needs pnx, and it is not installed. The pnx-fast-dev plugin installs it (restart Claude Code in a few minutes), or use an API key.'
-  if (!isAtLeast(found.version, MIN_PNX_SIGNIN)) return `Sign in needs pnx ${MIN_PNX_SIGNIN} or newer (this is ${found.version ?? 'unknown'}). pnx-fast-dev updates it at the next start, or use an API key.`
+/** What to do to get a new enough pnx, from what pnx-fast-dev left about its last try. */
+function pnxNextStep(needs: Needs | undefined): string {
+  if (needs === undefined) return 'Check that Node.js 20 or newer is installed, then restart Claude Code.'
+  if (Number(needs.node.split('.')[0]) < 20) return `pnx needs Node.js 20 or newer (this is ${needs.node}). Install it from nodejs.org, then restart Claude Code.`
+  // Not in the registry yet: no sign-in or restart helps.
+  if (needs.released !== '' && !isAtLeast(needs.released, MIN_PNX_SIGNIN)) return `pnx ${MIN_PNX_SIGNIN} isn't released yet.`
+  if (needs.problem === 'auth') return `It couldn't download without a Google sign-in. In a terminal run ${SIGN_IN} (Google Cloud CLI), then restart Claude Code.`
+  if (needs.problem === 'access') return `Your Google account can't download it. Sign in with your work account (${SIGN_IN}) and restart Claude Code. Still failing? Ask a PlatformNEX admin.`
+  if (needs.problem === 'network') return "It couldn't download. Check your internet or VPN, then restart Claude Code."
+  if (needs.problem === 'install') return "It didn't install (details in ~/.config/pnx/install.log). Restart Claude Code to try again."
+  if (!needs.fastDevRan) return 'Restart Claude Code so pnx-fast-dev can install it. Same message again? Check in /plugin that pnx-fast-dev is on.'
 
-  return undefined
+  return 'pnx-fast-dev installs it at the next start: restart Claude Code, then try again in a few minutes.'
+}
+
+/** Why sign in can't start with this pnx, or undefined when it can. */
+export function pnxProblem(found: { cli?: string; version?: string }, needs?: Needs): string | undefined {
+  if (found.cli !== undefined && isAtLeast(found.version, MIN_PNX_SIGNIN)) return undefined
+  const what = found.cli === undefined ? 'Sign in needs pnx, and it is not installed.' : `Sign in needs pnx ${MIN_PNX_SIGNIN} or newer (this is ${found.version ?? 'unknown'}).`
+
+  return `${what} ${pnxNextStep(needs)} Or use an API key.`
 }
 
 /** What the person's machine is called, for the sign-in list in the portal: short, one line. */

@@ -146,7 +146,7 @@ export type Ui = {
   /** The result of the last action, one line plus an optional link. */
   notice?: { text: string; url?: string; title?: string; tone?: 'success' | 'error' }
   /** Setup in the pane: the environment picked (prod, dit2), whether a key is being checked, and the last result. Never the key. */
-  setupEnv?: 'prod' | 'dit2'
+  setupEnv?: 'prod' | 'dit2' | 'own'
   setupBusy?: boolean
   setupNote?: { text: string; tone: 'error' | 'info' }
   /** The steps of connecting that went well (key accepted, saved, connected), shown with a ✓. */
