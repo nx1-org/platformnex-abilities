@@ -12,6 +12,9 @@ import {
   deploySteps,
   envRows,
   healthLabel,
+  needsLabel,
+  statusText,
+  capEnd,
   healthTone,
   isAbsolutePath,
   isDeploying,
@@ -231,9 +234,14 @@ const readRepo = async ($: EngineInterface, root: string): Promise<ScannedRepo> 
       .run(['git', '-C', root, ...args], { timeoutMs: 10_000 })
       .then(r => (r.exitCode === 0 ? r.stdout.trim() : ''))
       .catch(() => '')
-  const [remote, branch, head] = await Promise.all([git('remote', 'get-url', 'origin'), git('rev-parse', '--abbrev-ref', 'HEAD'), git('rev-parse', '--short', 'HEAD')])
+  const [remote, branch, head, gitDirs] = await Promise.all([
+    git('remote', 'get-url', 'origin'),
+    git('rev-parse', '--abbrev-ref', 'HEAD'),
+    git('rev-parse', '--short', 'HEAD'),
+    git('rev-parse', '--git-dir', '--git-common-dir'),
+  ])
 
-  return scannedRepo(root, remote, branch, head)
+  return scannedRepo(root, remote, branch, head, gitDirs)
 }
 
 const discover = async ($: EngineInterface, force: boolean): Promise<{ cwd: string; repos: ScannedRepo[] }> => {
@@ -385,7 +393,7 @@ const refresh = async ($: EngineInterface, cfg: Cfg | undefined, force: boolean)
     await update($, data, () => result)
 
     const active = filled.find(v => v.root === activeRoot)?.matches[0]
-    $.ui.status(active === undefined ? undefined : `${active.name} · ${healthLabel(active.health?.status ?? 'unknown')}`)
+    $.ui.status(active === undefined ? undefined : statusText(active.name, active.health?.status ?? 'unknown', nextItems(active.title ?? active.name, active.health, active.releases ?? [], now).length))
   } catch (error) {
     if (started === connection) await update($, data, (before): Data => ({ ...before, status: 'error', error: failure(error) })).catch(() => undefined)
   } finally {
@@ -1213,8 +1221,13 @@ export const register: Register = (on, options) => {
       return url === undefined ? undefined : <Link href={url}>{`↗ ${label}`}</Link>
     }
     const target = (r: Release): string => [r.kind !== undefined && r.kind !== 'release' ? r.kind : undefined, r.target, r.sha].filter((x): x is string => x !== undefined).join(' · ')
-    // Puts a line into the chat as a prompt of its own; nothing is sent to PlatformNEX.
-    const ask = (text: string) => act(async () => void (await $.prompt.submit({ text })))
+    // Shows the line first; only "Send to chat" puts it into the chat as a prompt of its own. Nothing is sent to PlatformNEX.
+    const ask = (text: string) => act(() => update($, ui, x => ({ ...x, promptPreview: { text } })))
+    const sendPreview = act(async () => {
+      const text = (await read($, ui)).promptPreview?.text
+      await update($, ui, x => ({ ...x, promptPreview: undefined }))
+      if (text !== undefined) await $.prompt.submit({ text })
+    })
 
     const liveView = () => {
       if (live === undefined) {
@@ -1393,7 +1406,7 @@ export const register: Register = (on, options) => {
                   {r.open !== undefined ? '◐ ' : r.target !== undefined ? '● ' : '○ '}
                 </Text>
                 <Text bold>{cap(r.name, wide - 1).padEnd(wide)}</Text>
-                <Text>{cap(r.target ?? '', 18)}</Text>
+                <Text>{capEnd(r.target ?? '', Math.max(10, columns - wide - 20))}</Text>
               </Box>,
               <Text color={r.open !== undefined ? 'warning' : undefined} dimColor={r.open === undefined}>
                 {r.open !== undefined ? `release ${r.open.status.replace(/_/g, ' ')}` : r.at !== undefined ? ago(r.at, now) : 'no release yet'}
@@ -1403,6 +1416,7 @@ export const register: Register = (on, options) => {
           {rows.length === 0 && <Text dimColor>No environments set up.</Text>}
           {rule}
           <Text dimColor size="caption">● deployed · ◐ release open · ○ nothing yet</Text>
+          <Text dimColor size="caption">{cap('Times are the last release made in PlatformNEX. Automatic deploys (a merge to main) are not counted.', columns * 2)}</Text>
         </Box>
       )
     }
@@ -1444,14 +1458,16 @@ export const register: Register = (on, options) => {
 
     return (
       <Box flexDirection="column">
-        {/* Header: the component and its health on the left, icon buttons on the right; under it, dim, which
+        {/* Header: the component, its health and what needs you; under it the buttons in words (r refresh, k check, s settings); then, dim, which
             PlatformNEX, then which repository and branch and how fresh. Problems only below that: an error, dev cycles offline. */}
         <Box flexDirection="row" justifyContent="space-between">
           <Box flexDirection="row">
-            <Text bold size="heading">{cap(title, Math.max(10, columns - 14)).toUpperCase()}</Text>
+            <Text bold size="heading">{cap(title, Math.max(10, columns - 14 - (needs.length > 0 ? needsLabel(needs.length).length + 3 : 0))).toUpperCase()}</Text>
             {current !== undefined && <Text color={healthTone(currentStatus)}>{` ● ${healthLabel(currentStatus)}`}</Text>}
+            {current !== undefined && needs.length > 0 && <Text color={needs.some(n => n.tone === 'error') ? 'error' : 'warning'}>{` · ${needsLabel(needs.length)}`}</Text>}
           </Box>
-          <Box flexDirection="row" gap={1}>
+        </Box>
+          <Box flexDirection="row" gap={2}>
             <Button
               key="refresh"
               plain
@@ -1469,7 +1485,7 @@ export const register: Register = (on, options) => {
                 await refresh($, cfg, true)
               })}
             >
-              ⟳
+              {lead('r', 'refresh')}
             </Button>
             <Button
               key="check"
@@ -1480,7 +1496,7 @@ export const register: Register = (on, options) => {
                 await runCheck($, options)
               })}
             >
-              ✓
+              {lead('k', 'check')}
             </Button>
             {u.connOpen !== true && (
               <Button
@@ -1489,11 +1505,10 @@ export const register: Register = (on, options) => {
                 hotkey="s"
                 onPress={act(() => update($, ui, x => ({ ...x, connOpen: true, confirmDisconnect: false, check: undefined, setupEnv: undefined, setupNote: undefined })))}
               >
-                ⚙
+                {lead('s', 'settings')}
               </Button>
             )}
           </Box>
-        </Box>
         <Text dimColor size="caption">{cap(`connected to ${envLabel}`, columns)}</Text>
         <Text dimColor size="caption">{cap(u.signinEmail === undefined ? 'connected via sign-in' : `connected as ${u.signinEmail} via sign-in`, columns * 2)}</Text>
         {/* One card: the repository (bold), its branch (dim), how many repositories and how fresh, and the buttons that
@@ -1501,14 +1516,14 @@ export const register: Register = (on, options) => {
         <Box flexDirection="column" borderStyle="round" borderDimColor paddingX={1} marginY={1}>
           {active !== undefined && (
             <Box flexDirection="row">
-              <Text dimColor>{'⎇ '}</Text>
-              <Text bold>{cap(active.name, Math.max(8, columns - 8))}</Text>
+              <Text dimColor>{'repo    '}</Text>
+              <Text bold>{cap(active.name, Math.max(8, columns - 14))}</Text>
             </Box>
           )}
           {active?.branch !== undefined && (
             <Box flexDirection="row">
-              <Text dimColor>{'⎇ '}</Text>
-              <Text dimColor>{cap(active.branch, Math.max(8, columns - 8))}</Text>
+              <Text dimColor>{'branch  '}</Text>
+              <Text>{capEnd(active.branch, Math.max(8, columns - 14))}</Text>
             </Box>
           )}
           <Text dimColor size="caption">
@@ -1711,6 +1726,30 @@ export const register: Register = (on, options) => {
                     Open draft
                   </Button>
                   <Button key="cancel" onPress={act(() => update($, ui, x => ({ ...x, pending: undefined })))}>
+                    Cancel
+                  </Button>
+                </Box>
+              </Box>,
+            )}
+            {rule}
+          </Box>
+        )}
+
+        {u.promptPreview !== undefined && (
+          <Box flexDirection="column">
+            {panel(
+              'Send this to Claude?',
+              'warning',
+              undefined,
+              <Box flexDirection="column">
+                <Text>{cap(u.promptPreview.text, 700)}</Text>
+                <Text dimColor>It goes into the chat as your message. Nothing is changed in PlatformNEX.</Text>
+                <Text> </Text>
+                <Box flexDirection="row" gap={1}>
+                  <Button key="prompt-send" variant="primary" onPress={sendPreview}>
+                    Send to chat
+                  </Button>
+                  <Button key="prompt-cancel" onPress={act(() => update($, ui, x => ({ ...x, promptPreview: undefined })))}>
                     Cancel
                   </Button>
                 </Box>

@@ -653,7 +653,7 @@ test('⟳ says "refreshing…" until the refresh ends, then when the pane last u
   await ui.unmount()
 })
 
-test('the header buttons are icons; the hotkey line shows only where the surface does not draw hotkeys', { options: OPTIONS }, async ($, on) => {
+test('the header buttons are words, with the hotkey drawn by the terminal and spelled out elsewhere', { options: OPTIONS }, async ($, on) => {
   const clock = mock.clock(on, { now: Date.parse('2026-11-17T09:30:00Z') })
   const sent: Sent[] = []
   stubWorld(on, sent)
@@ -661,21 +661,56 @@ test('the header buttons are icons; the hotkey line shows only where the surface
   await $.session.start({ cwd: '/w/gateway', surface: 'terminal', isInteractive: true })
   await clock.settle()
 
+  // The terminal draws `r:` itself, so the label is the bare word; elsewhere the key goes in the label.
+  const labels = { terminal: ['refresh', 'check', 'settings'], vscode: ['r refresh', 'k check', 's settings'] } as const
   for (const surface of ['terminal', 'vscode'] as const) {
     const ui = await $.ui.mount({ ...PANE, surface })
-    expect((await ui.find({ key: 'refresh' }))?.text).toBe('⟳')
-    expect((await ui.find({ key: 'check' }))?.text).toBe('✓')
-    expect((await ui.find({ key: 'conn-open' }))?.text).toBe('⚙')
-    // No hotkey legend on any surface: the icons speak for themselves.
-    expect(await ui.find({ type: 'Text', text: /^r refresh · k check/ })).toBeUndefined()
+    expect((await ui.find({ key: 'refresh' }))?.text).toBe(labels[surface][0])
+    expect((await ui.find({ key: 'check' }))?.text).toBe(labels[surface][1])
+    expect((await ui.find({ key: 'conn-open' }))?.text).toBe(labels[surface][2])
     await ui.unmount()
   }
 
-  // With the CONNECTION panel open ⚙ is hidden.
+  // With the CONNECTION panel open Settings is hidden.
   const code = await $.ui.mount({ ...PANE, surface: 'vscode' })
   await code.press({ key: 'conn-open' })
   expect(await code.find({ key: 'conn-open' })).toBeUndefined()
   await code.unmount()
+})
+
+test('bring into chat shows the line first; only Send to chat puts it in the chat, Cancel drops it', { options: OPTIONS }, async ($, on) => {
+  const clock = mock.clock(on, { now: Date.parse('2026-11-17T09:30:00Z') })
+  const sent: Sent[] = []
+  const submitted: string[] = []
+  on('prompt.submit', (_, e) => {
+    submitted.push(e.text)
+
+    return { drop: 'captured by the test' }
+  })
+  stubWorld(on, sent)
+
+  await $.session.start({ cwd: '/w/gateway', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+
+  // Pressing it only shows the line.
+  await ui.press({ key: 'next-act-health-0' })
+  expect(submitted).toEqual([])
+  expect((await ui.find({ type: 'Text', text: /Build failing on main/ }))?.text).toBeDefined()
+  expect(await ui.find({ key: 'prompt-send' })).toBeDefined()
+
+  // Cancel drops it, with nothing in the chat.
+  await ui.press({ key: 'prompt-cancel' })
+  expect(submitted).toEqual([])
+  expect(await ui.find({ key: 'prompt-send' })).toBeUndefined()
+
+  // Send puts it in the chat once, and the preview closes.
+  await ui.press({ key: 'next-act-health-0' })
+  await ui.press({ key: 'prompt-send' })
+  expect(submitted).toHaveLength(1)
+  expect(submitted[0]).toMatch(/Build failing on main/)
+  expect(await ui.find({ key: 'prompt-send' })).toBeUndefined()
+  await ui.unmount()
 })
 
 test('CHECK shows one summary line, and only what failed with its fix', { options: OPTIONS }, async ($, on) => {

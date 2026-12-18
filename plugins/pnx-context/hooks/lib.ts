@@ -12,6 +12,13 @@ export const cap = (text: unknown, max: number): string => {
   return one.length <= max ? one : `${one.slice(0, Math.max(0, max - 1))}…`
 }
 
+/** Like `cap`, but keeps the END when it must cut: a version or tag is told apart by its last part (`…qa-v0.0.123`). */
+export const capEnd = (text: unknown, max: number): string => {
+  const one = cap(text, Number.MAX_SAFE_INTEGER)
+
+  return one.length <= max ? one : `…${one.slice(one.length - Math.max(0, max - 1))}`
+}
+
 /** Removes any `user:token@` from a remote so a login never reaches the screen, state or the server. */
 export const cleanRemote = (url: string): string =>
   url
@@ -40,7 +47,8 @@ export const safeBaseUrl = (value: unknown): string | undefined => {
   return undefined
 }
 
-export type ScannedRepo = { root: string; remote?: string; branch?: string; head?: string }
+/** `isLinked`: a linked worktree of another checkout (its git folder is not the shared one), never the main copy. */
+export type ScannedRepo = { root: string; remote?: string; branch?: string; head?: string; isLinked?: boolean }
 
 /**
  * One spelling of a folder on every OS, for comparing and keeping: forward slashes, a lower-case drive letter, no
@@ -58,21 +66,32 @@ export const normalizePath = (path: string): string => {
 export const isAbsolutePath = (path: string): boolean => /^(\/|[A-Za-z]:[\\/]|\\\\)/.test(path)
 
 /** What the repository scan read for one folder (with git): its remote, branch and short commit. */
-export const scannedRepo = (root: string, remote: string, branch: string, head: string): ScannedRepo => ({
+export const scannedRepo = (root: string, remote: string, branch: string, head: string, gitDirs = ''): ScannedRepo => ({
   root: normalizePath(root),
   remote: remote.trim() === '' ? undefined : cleanRemote(remote),
   branch: branch.trim() === '' || branch.trim() === 'HEAD' ? undefined : branch.trim(),
   head: head.trim() === '' ? undefined : head.trim(),
+  ...(isLinkedWorktree(gitDirs) ? { isLinked: true } : {}),
 })
 
 /**
- * One entry for each distinct remote (a worktree repeats its repository); the shortest path wins,
- * except that the folder containing `cwd` always wins, so the worktree you are in is the one shown.
+ * Whether `git rev-parse --git-dir --git-common-dir` (two lines) names a linked worktree: its own git folder differs
+ * from the shared one. A main copy prints the same folder twice; no answer counts as the main copy.
+ */
+export const isLinkedWorktree = (output: string): boolean => {
+  const [dir, common] = output.split(/\r?\n/).map(l => normalizePath(l.trim()))
+
+  return dir !== undefined && common !== undefined && dir !== '' && common !== '' && dir !== common
+}
+
+/**
+ * One entry for each distinct remote (a worktree repeats its repository). The folder containing `cwd` always wins, so
+ * the worktree you are in is the one shown; then a main copy beats a linked worktree, then the shortest path.
  */
 export const dedupeByRemote = (repos: ScannedRepo[], cwd?: string): ScannedRepo[] => {
   const seen = new Map<string, ScannedRepo>()
   const holdsCwd = (repo: ScannedRepo) => cwd !== undefined && rootContaining(cwd, [repo.root]) !== undefined
-  for (const repo of [...repos].sort((a, b) => Number(holdsCwd(b)) - Number(holdsCwd(a)) || a.root.length - b.root.length)) {
+  for (const repo of [...repos].sort((a, b) => Number(holdsCwd(b)) - Number(holdsCwd(a)) || Number(a.isLinked === true) - Number(b.isLinked === true) || a.root.length - b.root.length)) {
     const key = repo.remote === undefined ? `path:${repo.root}` : normalizeRepoUrl(repo.remote)
     if (!seen.has(key)) seen.set(key, repo)
   }
@@ -392,6 +411,12 @@ export const healthTone = (status: string): 'success' | 'warning' | 'error' | 'i
   status === 'healthy' ? 'success' : status === 'at_risk' || status === 'degraded' ? 'warning' : status === 'critical' ? 'error' : 'inactive'
 
 export const healthLabel = (status: string): string => status.replace(/_/g, ' ')
+
+/** `2 need you`, or empty when nothing does: said next to the health, so "healthy" never hides open items. */
+export const needsLabel = (count: number): string => (count > 0 ? `${count} need${count === 1 ? 's' : ''} you` : '')
+
+/** The one-line status: the component, its health, and what needs the person. */
+export const statusText = (name: string, status: string, count: number): string => [name, healthLabel(status), needsLabel(count)].filter(p => p !== '').join(' · ')
 
 /** `3 min ago`, `2 h ago`, `1 d ago`; empty when the time is unknown. */
 export const ago = (then: number | string | undefined, now: number): string => {

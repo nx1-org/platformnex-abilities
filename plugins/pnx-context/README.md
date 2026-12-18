@@ -9,7 +9,7 @@ The header names the component and its health. Under it, `1` to `4` pick a view 
 | View | Shows |
 | --- | --- |
 | `1` Live | The deploy under way (or the one that ended in the last 30 minutes) as steps: approval while it waits for one, tag pushed, build, rollout when the release holds a canary, deployed. Steps only: logs are a link to the portal. While a deploy runs its release is read again every 15 seconds. |
-| `2` Next | Up to three things that need you, most urgent first: a build that did not start, a release that failed, a release ready to deploy, then the System's health reasons. Each has one action: a link to the release, or a button that puts the report into this chat as a prompt (**fix with Claude**, **bring into chat**). |
+| `2` Next | Up to three things that need you, most urgent first: a build that did not start, a release that failed, a release ready to deploy, then the System's health reasons. Each has one action: a link to the release, or a button that first shows the line it would put into this chat and sends it only when you press **Send to chat** (**fix with Claude**, **bring into chat**). |
 | `3` Release | The open release: how many phases are reviewed, the phase it stopped at (to review, not ready yet, or stale with the reason) and the phases left. The draft buttons are here. |
 | `4` Environments | One row for each environment: what last deployed there, when, and any release open for it; plus your local branch and commit. |
 
@@ -32,7 +32,7 @@ You connect by signing in with your PlatformNEX account. The connection acts as 
 
 **Used an API key before (0.12 and older)?** The plugin no longer takes one: sign in once. If nothing else uses that key, revoke it in the portal (user menu, **API keys**).
 
-**⟳** (refresh, `r`) reads everything again, and if dev cycles are not running it starts them now, looking up Node.js, gh and pnx afresh (no wait for the next retry). Dev cycles that are already running are left alone, as a job may be under way. A program installed while Claude Code is open is found only if it went into a folder already on PATH; if its installer changed PATH, restart Claude Code (on Windows, close VS Code fully) first.
+**refresh** (`r`) reads everything again, and if dev cycles are not running it starts them now, looking up Node.js, gh and pnx afresh (no wait for the next retry). Dev cycles that are already running are left alone, as a job may be under way. A program installed while Claude Code is open is found only if it went into a folder already on PATH; if its installer changed PATH, restart Claude Code (on Windows, close VS Code fully) first.
 
 **✓** (check, `k`) at the top right tests the connection at any time.
 
@@ -69,7 +69,7 @@ It shows up to five jobs, then `+N more`, two short lines each: `◐ title   wri
 | `/pnx-context setup` | say how to sign in |
 | `/pnx-context check` | test the address, the sign-in and the lookup route, and say what to fix. It never shows a token |
 
-In the pane (when it has focus): `1` to `5` switch views, `t` moves to the repository's next component, `w` opens the repository list (`a` to `h` pick one, `p` and `n` turn its page), `r` refreshes, `k` runs the check and shows its result in the pane (`q` closes it), `x` dismisses a plan, `m` shows it in full or short. In the Next view `a`, `b`, `c` run an item's action; in the Dev cycles view `l` shows the full log or the short one.
+In the pane (when it has focus): `1` to `5` switch views, `t` moves to the repository's next component, `w` opens the repository list (`a` to `h` pick one, `p` and `n` turn its page), `r` refreshes, `s` opens settings, `k` runs the check and shows its result in the pane (`q` closes it), `x` dismisses a plan, `m` shows it in full or short. In the Next view `a`, `b`, `c` run an item's action; in the Dev cycles view `l` shows the full log or the short one.
 
 ## Ask PlatformNEX for a change plan
 

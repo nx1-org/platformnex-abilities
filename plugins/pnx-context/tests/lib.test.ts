@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { bar, baseName, deploySteps, envRows, isAbsolutePath, liveRelease, nextItems, normalizePath, parsePhases, parseReleases, reviewProgress, rootContaining, scannedRepo, took } from '../hooks/lib'
+import { bar, baseName, capEnd, statusText, dedupeByRemote, deploySteps, envRows, isAbsolutePath, isLinkedWorktree, liveRelease, nextItems, normalizePath, parsePhases, parseReleases, reviewProgress, rootContaining, scannedRepo, took } from '../hooks/lib'
 
 test('a folder is spelled one way on every OS', () => {
   expect(normalizePath('C:\\work\\Agentic-portal\\')).toBe('c:/work/Agentic-portal')
@@ -38,6 +38,21 @@ test('a repository read by git keeps a clean remote and a usable branch', () => 
   })
   // A detached HEAD and a repository with no remote or commit yet.
   expect(scannedRepo('/w/new', '', 'HEAD', '')).toEqual({ root: '/w/new', remote: undefined, branch: undefined, head: undefined })
+})
+
+test('from a parent folder the main copy of a repository wins over its linked worktrees, even with a longer path', () => {
+  const remote = 'https://github.com/o/portal.git'
+  expect(isLinkedWorktree('.git\n.git\n')).toBe(false)
+  expect(isLinkedWorktree('C:/w/portal/.git/worktrees/p654\nC:/w/portal/.git\n')).toBe(true)
+  expect(isLinkedWorktree('')).toBe(false)
+  const main = scannedRepo('C:/w/platformnex-agentic-portal', remote, 'main', 'a1', '.git\n.git')
+  const linked = scannedRepo('C:/w/wt/p654', remote, 'feature/654', 'b2', 'C:/w/platformnex-agentic-portal/.git/worktrees/p654\nC:/w/platformnex-agentic-portal/.git')
+  expect(dedupeByRemote([linked, main], 'C:/w')).toEqual([main])
+  // The worktree you are standing in still wins.
+  expect(dedupeByRemote([linked, main], 'C:/w/wt/p654')).toEqual([linked])
+  // Only worktrees found: the shortest path.
+  const other = scannedRepo('C:/w/wt/long-name-worktree', remote, 'x', 'c3', 'C:/g/.git/worktrees/l\nC:/g/.git')
+  expect(dedupeByRemote([other, linked], 'C:/w')).toEqual([linked])
 })
 
 test('a folder name is read from either kind of path', () => {
@@ -112,4 +127,16 @@ test('what needs the person comes most urgent first, and server text is quoted a
   }
   // A later good release to the same environment clears the failure.
   expect(nextItems('Gateway', undefined, [{ id: 'ok', status: 'succeeded', environment: 'staging', completedAt: NOW }, { id: 'f', status: 'failed', environment: 'staging', completedAt: NOW - 60_000 }], NOW)).toEqual([])
+})
+
+test('the status says what needs you next to the health, so healthy never hides open items', () => {
+  expect(statusText('portal', 'healthy', 0)).toBe('portal · healthy')
+  expect(statusText('portal', 'healthy', 1)).toBe('portal · healthy · 1 needs you')
+  expect(statusText('portal', 'at_risk', 2)).toBe('portal · at risk · 2 need you')
+})
+
+test('a long version is cut from the front so its last part, which tells versions apart, stays', () => {
+  expect(capEnd('platformnex-qa-v0.0.123', 40)).toBe('platformnex-qa-v0.0.123')
+  expect(capEnd('platformnex-qa-v0.0.123', 12)).toBe('…qa-v0.0.123')
+  expect(capEnd('x', 0)).toBe('…')
 })

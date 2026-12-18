@@ -143,6 +143,8 @@ export type Ui = {
   activeEntity?: string
   /** A release draft waiting for the person's confirmation. */
   pending?: { entityRef: string; environmentId: number; environmentName: string; branch: string; head?: string }
+  /** A line for the chat waiting for the person to send it ("bring into chat", "fix with Claude"). */
+  promptPreview?: { text: string }
   /** The result of the last action, one line plus an optional link. */
   notice?: { text: string; url?: string; title?: string; tone?: 'success' | 'error' }
   /** Setup in the pane: the environment picked and the last result. */
