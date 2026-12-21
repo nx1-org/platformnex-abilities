@@ -105,7 +105,10 @@ test('the pane shows agents, context use and RAM, on every surface', async ($, o
     // 200 000 - 98 000 ms since it started.
     expect(await has(/1m42/)).toBe(' 1m42')
     expect(await has(/124k/)).toMatch(/62% 124k\/200k/)
-    expect(await has(/Reading/)).toMatch(/▁▄█ {2}Reading gateway\/auth\.ts/)
+    // The task line is the description the agent was launched with, not a model's progress text.
+    expect(await has(/find auth callers/)).toMatch(/find auth callers/)
+    expect(await has(/▁▄█/)).toMatch(/▁▄█/)
+    expect(await has(/Reading/)).toBeUndefined()
     // Finished a moment ago: shown as done, not as a row of its own forever.
     expect(await has(/general-purpose/)).toMatch(/general-purpose/)
     // Idle agents of the repo are listed, grouped by plugin.
@@ -197,5 +200,112 @@ test('the skills that fire are listed, newest first', async ($, on) => {
 
   expect((await ui.find({ type: 'Text', text: /\/frontend-design/ }))?.text).toMatch(/\/frontend-design · 0m00 ago/)
   expect((await ui.find({ type: 'Text', text: /\/commit/ }))?.text).toMatch(/\/commit · 0m05 ago/)
+  await ui.unmount()
+})
+
+// Linux output, made up: host pid 100 (1 GB, 10 s of CPU) with one child (512 MB, 5 s), 4 cores, 8 GB of 16 GB in use.
+// /proc/stat's first line is user nice system idle iowait irq softirq steal, in jiffies.
+const linux = (host: string, child: string, other: string, stat: string) =>
+  ['@pid 100', '@cores 4', `@stat cpu  ${stat}`, `    1     0   2048 00:00:01`, `  100     1 1048576 ${host}`, `  101   100  524288 ${child}`, `  999     1  999999 ${other}`, '@mem', 'MemTotal:       16777216 kB', 'MemAvailable:    8388608 kB', ''].join('\n')
+
+test('on Linux and WSL RAM and CPU come from ps and /proc, CPU from two samples', async ($, on) => {
+  const clock = mock.clock(on, { now: 200_000 })
+  let samples = 0
+
+  on('command.register', () => ({ value: { command: 'agent-monitor' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('ui.status', () => ({ value: undefined }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('session.info', () => ({ value: { platform: 'wsl' } }))
+  on('session.cwd', () => ({ value: '/w' }))
+  on('agent.list', () => ({ value: [] }))
+  on('session.usage', () => ({ value: { startedAt: 0, context: { tokens: 1000, window: 200_000, percent: 1 }, rateLimits: [] } }))
+  on('process.run', (_, e) => {
+    const out = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
+    if (e.argv.includes('roster')) return out('')
+    // 3 s later on 4 cores (12 core-seconds): the tree used 1.2 s (10%); the machine's counters moved 1000 jiffies, 250 busy (25%).
+    return out(samples++ === 0 ? linux('00:00:10', '00:00:05', '01:00:00', '1000 0 500 8000 100 0 0 0') : linux('00:00:11', '00:00:05.2', '01:00:01', '1100 0 650 8750 100 0 0 0'))
+  })
+
+  await $.session.start({ cwd: '/w', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+  await clock.advance(3000)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const has = async (text: RegExp) => (await ui.find({ type: 'Text', text }))?.text
+
+  expect(await has(/claude/)).toMatch(/claude 1\.0 GB \(with children 1\.5 GB\)/)
+  expect(await has(/system/)).toMatch(/system 8\.0 \/ 16 GB/)
+  expect(await has(/CPU/)).toMatch(/CPU {2}claude 10% · system 25%/)
+  await ui.unmount()
+})
+
+test('each running agent shows the description it was launched with and only a tag that is known', async ($, on) => {
+  const clock = mock.clock(on, { now: 200_000 })
+  const base = { ...AGENT, type: 'Explore', startTime: 190_000, contextWindowSize: 200_000, tokenCount: 5000 }
+
+  on('command.register', () => ({ value: { command: 'agent-monitor' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('ui.status', () => ({ value: undefined }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('agent.list', () => ({
+    value: [
+      { ...base, id: 'w', description: 'review last 3 commits', status: 'waiting', taskStatus: 'running', label: 'a model guess', tokenSamples: [1, 2] },
+      { ...base, id: 'q', description: 'scan for secrets', status: 'running', taskStatus: 'running', label: 'another guess', tokenSamples: [5, 5, 5, 5, 5, 5] },
+      { ...base, id: 'm', description: 'map the folders', status: 'running', taskStatus: 'running', label: 'x', tokenSamples: [1, 2, 3] },
+    ],
+  }))
+  on('session.usage', () => ({ value: { startedAt: 0, context: { tokens: 0, window: 200_000, percent: 0 }, rateLimits: [] } }))
+  on('process.run', () => ({ value: { exitCode: 1, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const has = async (text: RegExp) => (await ui.find({ type: 'Text', text }))?.text
+
+  // The task line is the launch description, never the model's progress text.
+  expect(await has(/review last 3 commits/)).toBeDefined()
+  expect(await has(/map the folders/)).toBeDefined()
+  expect(await has(/a model guess|another guess/)).toBeUndefined()
+  expect(await has(/waiting \(held by Claude Code\)/)).toBeDefined()
+  expect(await has(/no activity for a while/)).toBeDefined()
+  // The agent with moving tokens and no tool in flight has no tag at all.
+  expect((await ui.findAll({ type: 'Text', text: /^ {2}(waiting \(held|no activity for|paused|in [A-Za-z])/ })).length).toBe(2)
+  await ui.unmount()
+})
+
+test('an agent inside a tool is tagged with that tool while it runs, and the tag goes when the tool ends', async ($, on) => {
+  const clock = mock.clock(on, { now: 200_000 })
+  let release = (): void => undefined
+  const held = new Promise<void>(resolve => {
+    release = resolve
+  })
+
+  on('command.register', () => ({ value: { command: 'agent-monitor' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('ui.status', () => ({ value: undefined }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('agent.list', () => ({
+    value: [{ ...AGENT, id: 'a', type: 'Explore', description: 'map the folders', status: 'running', taskStatus: 'running', label: 'x', startTime: 190_000, tokenCount: 10, tokenSamples: [1, 2, 3] }],
+  }))
+  on('session.usage', () => ({ value: { startedAt: 0, context: { tokens: 0, window: 200_000, percent: 0 }, rateLimits: [] } }))
+  on('process.run', () => ({ value: { exitCode: 1, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  on('tool.run', async () => {
+    await held
+
+    return { result: { ok: true }, text: 'ok' }
+  })
+
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+
+  const call = $.tool.call({ tool: 'Bash', command: 'ls', agentId: 'a', tool_use_id: 'u1' } as never)
+  await clock.advance(3000)
+  expect((await ui.find({ type: 'Text', text: /in Bash/ }))?.text).toMatch(/in Bash/)
+
+  release()
+  await call
+  await clock.advance(3000)
+  expect(await ui.find({ type: 'Text', text: /in Bash/ })).toBeUndefined()
   await ui.unmount()
 })

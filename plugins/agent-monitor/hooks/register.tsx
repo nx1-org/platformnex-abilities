@@ -63,42 +63,84 @@ const parseRoster = (stdout: string): RosterEntry[] => {
   return roster
 }
 
-// One listing for everything RAM needs: the host's pid, every process's
-// parent and resident size, then the machine's totals (macOS or Linux).
+// One listing for everything RAM and CPU need: the host's pid, the core count, the machine's CPU counters
+// (Linux and WSL), every process's parent, resident size and CPU time, then the machine's memory (macOS or Linux).
 const RAM_COMMAND =
-  'echo "@pid $PPID"; ps -axo pid=,ppid=,rss=; echo "@mem"; ' +
+  'echo "@pid $PPID"; echo "@cores $(getconf _NPROCESSORS_ONLN 2>/dev/null)"; ' +
+  'sed -n 1p /proc/stat 2>/dev/null | sed "s/^/@stat /"; ' +
+  'ps -axo pid=,ppid=,rss=,time=; echo "@mem"; ' +
   'sysctl -n hw.memsize 2>/dev/null; vm_stat 2>/dev/null; ' +
   'cat /proc/meminfo 2>/dev/null'
 
-const parseRam = (stdout: string): Omit<Ram, 'samples'> => {
+/** ps's `time` column ([[dd-]hh:]mm:ss[.cc]) in seconds; undefined when it is not one. */
+const cpuSeconds = (text: string | undefined): number | undefined => {
+  const hit = /^(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+(?:\.\d+)?)$/.exec(text ?? '')
+  if (hit === null) return undefined
+
+  return Number(hit[1] ?? 0) * 86400 + Number(hit[2] ?? 0) * 3600 + Number(hit[3]) * 60 + Number(hit[4])
+}
+
+type PosixCpu = { at: number; tree: number; all: number; busy: number; total: number }
+let lastPosixCpu: PosixCpu | undefined
+
+const parseRam = (stdout: string, at = 0): Omit<Ram, 'samples'> => {
   const lines = stdout.split('\n')
   const split = lines.indexOf('@mem')
   const host = Number(/^@pid (\d+)/.exec(lines[0] ?? '')?.[1])
+  const cores = Number(/^@cores (\d+)/m.exec(stdout)?.[1]) || 1
+  // Linux and WSL: user nice system idle iowait irq softirq steal, in jiffies.
+  const stat = /^@stat cpu\s+(.*)$/m.exec(stdout)?.[1]?.trim().split(/\s+/).map(Number)
   const rss = new Map<number, number>()
+  const seconds = new Map<number, number>()
   const children = new Map<number, number[]>()
 
   for (const line of lines.slice(1, split < 0 ? undefined : split)) {
-    const [pid, ppid, kb] = line.trim().split(/\s+/).map(Number)
-    if (pid === undefined || ppid === undefined || kb === undefined) continue
-    if (Number.isNaN(pid + ppid + kb)) continue
+    if (line.startsWith('@')) continue
+    const [pidText, ppidText, kbText, timeText] = line.trim().split(/\s+/)
+    const pid = Number(pidText)
+    const ppid = Number(ppidText)
+    const kb = Number(kbText)
+    if (Number.isNaN(pid + ppid + kb) || pidText === undefined || ppidText === undefined || kbText === undefined) continue
     rss.set(pid, kb)
+    const cpu = cpuSeconds(timeText)
+    if (cpu !== undefined) seconds.set(pid, cpu)
     children.set(ppid, [...(children.get(ppid) ?? []), pid])
   }
 
   let selfMb: number | undefined
   let treeMb: number | undefined
+  let cpuTreePct: number | undefined
+  let cpuSystemPct: number | undefined
   if (rss.has(host)) {
     let kb = 0
+    let treeSeconds = 0
     const queue = [host]
     const seen = new Set<number>()
     for (let pid = queue.pop(); pid !== undefined; pid = queue.pop()) {
       if (seen.has(pid)) continue
       seen.add(pid)
       kb += rss.get(pid) ?? 0
+      treeSeconds += seconds.get(pid) ?? 0
       queue.push(...(children.get(pid) ?? []))
     }
     selfMb = (rss.get(host) ?? 0) / 1024
     treeMb = kb / 1024
+
+    // CPU is a rate, so it needs the sample before. A process that ended between samples takes its time with it,
+    // so a dip below zero is read as zero.
+    if (seconds.size > 0) {
+      let all = 0
+      for (const value of seconds.values()) all += value
+      const busy = stat === undefined ? 0 : stat.slice(0, 8).reduce((sum, n) => sum + (Number.isNaN(n) ? 0 : n), 0) - (stat[3] ?? 0) - (stat[4] ?? 0)
+      const total = stat === undefined ? 0 : stat.slice(0, 8).reduce((sum, n) => sum + (Number.isNaN(n) ? 0 : n), 0)
+      if (lastPosixCpu !== undefined && at > lastPosixCpu.at) {
+        const wall = ((at - lastPosixCpu.at) / 1000) * cores
+        const clamp = (value: number) => Math.min(100, Math.max(0, Math.round(value * 100)))
+        cpuTreePct = clamp((treeSeconds - lastPosixCpu.tree) / wall)
+        cpuSystemPct = stat !== undefined && total > lastPosixCpu.total ? clamp((busy - lastPosixCpu.busy) / (total - lastPosixCpu.total)) : clamp((all - lastPosixCpu.all) / wall)
+      }
+      lastPosixCpu = { at, tree: treeSeconds, all, busy, total }
+    }
   }
 
   const mem = split < 0 ? [] : lines.slice(split + 1)
@@ -128,7 +170,7 @@ const parseRam = (stdout: string): Omit<Ram, 'samples'> => {
     usedMb = (pages * page) / 1048576
   }
 
-  return { selfMb, treeMb, usedMb, totalMb }
+  return { selfMb, treeMb, usedMb, totalMb, cpuTreePct, cpuSystemPct }
 }
 
 // Windows has no ps or /proc: one PowerShell run lists the host's pid, the core count, the machine's memory and
@@ -214,12 +256,34 @@ const percentOf = (part: number | undefined, whole: number | undefined) =>
     ? undefined
     : Math.min(100, Math.round((part / whole) * 100))
 
+// The tools each subagent is inside right now (agent id -> call id -> tool), from tool.call. A call that waits for the
+// person's permission is inside it too: Claude Code gives no separate signal for that wait, so it is not told apart.
+const inTools = new Map<string, Map<string, string>>()
+
+// This many equal readings (about 5 s apart) with no tool under way is the one thing said about a quiet agent.
+const QUIET_READINGS = 6
+
 let isBusy = false
 let ticks = 0
 let isWindows: boolean | undefined
 
 // PowerShell takes about a second, so Windows is read every other tick.
 const WIN_EVERY = 2
+
+/**
+ * The one thing known about why a running agent is not progressing, or nothing: Claude Code's own `waiting` or `paused`,
+ * the tool it is inside, or that no token has moved for a while. It never guesses a cause.
+ */
+const tagOf = (agent: { id: string; status: string; taskStatus: string; tokenSamples: number[] }): string | undefined => {
+  if (ENDED.has(agent.status)) return undefined
+  if (agent.status === 'waiting') return 'waiting (held by Claude Code)'
+  if (agent.taskStatus === 'paused') return 'paused'
+  const tools = [...new Set(inTools.get(agent.id)?.values() ?? [])]
+  if (tools.length > 0) return `in ${tools.join(', ')}`
+  const last = agent.tokenSamples.slice(-QUIET_READINGS)
+
+  return last.length >= QUIET_READINGS && last.every(n => n === last[0]) ? 'no activity for a while' : undefined
+}
 
 const refresh = async ($: EngineInterface) => {
   if (isBusy) return
@@ -243,7 +307,7 @@ const refresh = async ($: EngineInterface) => {
         ? $.process.run(['sh', '-c', ROSTER_COMMAND, 'roster', cwd], { timeoutMs: 5000 }).catch(() => undefined)
         : undefined,
     ])
-    const measured = ran === undefined || ran.exitCode !== 0 ? undefined : isWindows ? parseWindows(ran.stdout, now) : parseRam(ran.stdout)
+    const measured = ran === undefined || ran.exitCode !== 0 ? undefined : isWindows ? parseWindows(ran.stdout, now) : parseRam(ran.stdout, now)
     const scanned = scan === undefined || scan.exitCode !== 0 ? undefined : parseRoster(scan.stdout)
     const next = await update($, snapshot, before => {
       const earlier = new Map(before.agents.map(one => [one.id, one]))
@@ -258,6 +322,7 @@ const refresh = async ($: EngineInterface) => {
         tokenCount: agent.tokenCount,
         window: agent.contextWindowSize,
         samples: agent.tokenSamples.slice(-HISTORY),
+        tag: tagOf(agent),
       }))
       const used = percentOf(measured?.usedMb, measured?.totalMb)
       const ram: Ram =
@@ -415,6 +480,21 @@ export const register: Register = on => {
     return next(e)
   })
 
+  // Which tool each subagent is inside, for the tag next to it.
+  on('tool.call', async ($, e, next) => {
+    const agent = e.agentId
+    const call = e.tool_use_id
+    if (agent === undefined || call === undefined) return next(e)
+    inTools.set(agent, (inTools.get(agent) ?? new Map()).set(call, e.tool))
+    try {
+      return await next(e)
+    } finally {
+      const mine = inTools.get(agent)
+      mine?.delete(call)
+      if (mine?.size === 0) inTools.delete(agent)
+    }
+  })
+
   // Every skill the engine expands (a /command, the Skill tool, a preload), newest first, so the pane shows which ones fire.
   on('skill.prompt', async ($, e, next) => {
     const result = await next(e)
@@ -503,18 +583,19 @@ export const register: Register = on => {
 
                 if (line.state !== 'active') {
                   return (
-                    <Box flexDirection="row">
-                      <Text color={glyphTone(one.status)}>{'  '}{glyph(one.status)} </Text>
-                      <Text color={glyphTone(one.status)}>{label}</Text>
-                      <Text dimColor> {time}{used}</Text>
+                    <Box flexDirection="column">
+                      <Box flexDirection="row">
+                        <Text color={glyphTone(one.status)}>{'  '}{glyph(one.status)} </Text>
+                        <Text color={glyphTone(one.status)}>{label}</Text>
+                        <Text dimColor> {time}{used}</Text>
+                      </Box>
+                      {one.description !== '' && <Text dimColor>{fit(`      ${one.description}`, columns)}</Text>}
                     </Box>
                   )
                 }
 
                 const percent = percentOf(one.tokenCount, one.window)
-                const activity = (one.label.split('\n').find(row => row.trim() !== '') ?? '').trim()
                 const trend = spark(one.samples)
-                const hasActivity = activity !== '' && activity !== one.description
 
                 return (
                   <Box flexDirection="column">
@@ -522,12 +603,16 @@ export const register: Register = on => {
                       <Text color="success" bold>{'  '}● {label}</Text>
                       <Text dimColor> {time}</Text>
                     </Box>
+                    {one.description !== '' && <Text dimColor>{fit(`      ${one.description}`, columns)}</Text>}
                     <Box flexDirection="row">
                       <Text dimColor>{'      ctx '}</Text>
                       {meter(percent, one.tokenCount, one.window)}
                     </Box>
-                    {(trend !== '' || hasActivity) && (
-                      <Text dimColor>{fit(`      ${trend}${hasActivity ? `  ${activity}` : ''}`, columns)}</Text>
+                    {(trend !== '' || one.tag !== undefined) && (
+                      <Box flexDirection="row">
+                        <Text dimColor>{`      ${trend}`}</Text>
+                        {one.tag !== undefined && <Text color="warning">{`  ${one.tag}`}</Text>}
+                      </Box>
                     )}
                   </Box>
                 )

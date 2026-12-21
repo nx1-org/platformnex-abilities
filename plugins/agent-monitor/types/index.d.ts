@@ -11,6 +11,8 @@ export type AgentRow = {
   tokenCount: number
   window?: number
   samples: number[]
+  /** The one known thing about why it is not progressing (waiting, paused, inside a tool, quiet), never a guess. */
+  tag?: string
 }
 
 export type Ram = {
