@@ -20,6 +20,10 @@ export type Ram = {
   treeMb?: number
   usedMb?: number
   totalMb?: number
+  /** CPU the Claude Code process and its children use, 0 to 100 of the whole machine (Windows only for now). */
+  cpuTreePct?: number
+  /** The machine's CPU use, 0 to 100 (Windows only for now). */
+  cpuSystemPct?: number
   /** The machine's used share, 0 to 100, oldest first. */
   samples: number[]
 }
@@ -37,6 +41,8 @@ export type Snapshot = {
   roster: RosterEntry[]
   main: { tokens?: number; window: number }
   ram: Ram
+  /** The skills that fired this session, newest first. */
+  skills: { name: string; at: number }[]
 }
 
 declare module 'claude-code' {

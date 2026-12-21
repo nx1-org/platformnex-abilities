@@ -5,12 +5,14 @@ import type { AgentRow, Ram, RosterEntry, Snapshot } from '../types'
 
 const PANE = 'agent-monitor'
 const TITLE = 'Agents · LIVE'
-const RECENT_MS = 10_000
+const RECENT_MS = 60_000
 const ROSTER_EVERY = 20
 const IDLE_SHOWN = 4
 const IDLE_SHOWN_ACTIVE = 2
 const POLL_MS = 3000
 const HISTORY = 16
+const SKILLS_KEPT = 8
+const SKILLS_SHOWN = 5
 const BAR = 12
 const BLOCKS = '▁▂▃▄▅▆▇█'
 const ENDED = new Set(['completed', 'failed', 'killed'])
@@ -21,50 +23,38 @@ const EMPTY: Snapshot = {
   roster: [],
   main: { window: 0 },
   ram: { samples: [] },
+  skills: [],
 }
-
-// Used when the installed marketplace cannot be read: the agents the
-// abilities repo defines. The scan below is the source; this only backs it.
-const FALLBACK_TEAMS: Record<string, string[]> = {
-  'ccw-workflow': [
-    'action-planning-agent', 'cli-discuss-agent', 'cli-execution-agent', 'cli-explore-agent',
-    'cli-lite-planning-agent', 'cli-planning-agent', 'cli-roadmap-plan-agent', 'code-developer',
-    'conceptual-planning-agent', 'context-search-agent', 'debug-explore-agent', 'doc-generator',
-    'issue-plan-agent', 'issue-queue-agent', 'memory-bridge', 'tdd-developer', 'team-supervisor',
-    'team-worker', 'test-action-planning-agent', 'test-context-search-agent', 'test-fix-agent',
-    'ui-design-agent', 'universal-executor', 'workflow-research-agent',
-  ],
-  'harness-core': ['code-reviewer', 'security-auditor', 'test-engineer', 'web-performance-auditor'],
-  'pnx-harness': ['compliance-reviewer'],
-}
-
-const FALLBACK_ROSTER: RosterEntry[] = Object.entries(FALLBACK_TEAMS).flatMap(([team, names]) =>
-  names.map(name => ({ team, name })),
-)
 
 // Change the tag when Snapshot's fields change: it declines what an earlier
 // version stored, which outlives a reload.
 const snapshot = atom(
   { plugin: 'agent-monitor', key: 'snapshot' } as const,
   EMPTY,
-  { shape: 'snapshot-2' },
+  { shape: 'snapshot-3' },
 )
 
-// Agent files of the installed marketplace, one path a line:
-// .../cache/<marketplace>/<plugin>/<version>/agents/<name>.md
+// Agent files Claude Code can really use, one `tag|path` a line: `c` the installed
+// plugins (.../cache/<marketplace>/<plugin>/<version>/agents/<name>.md), `u` the
+// user's own (~/.claude/agents), `p` this project's (<cwd>/.claude/agents, $1).
+// Nothing is listed that is not on disk: an agent that is not installed is not
+// shown, so the list never offers what Claude can't start.
 const ROSTER_COMMAND =
-  'for f in "$HOME"/.claude/plugins/cache/platformnex-abilities/*/*/agents/*.md; do [ -f "$f" ] && echo "$f"; done; true'
+  'for f in "$HOME"/.claude/plugins/cache/*/*/*/agents/*.md; do [ -f "$f" ] && echo "c|$f"; done; ' +
+  'for f in "$HOME"/.claude/agents/*.md; do [ -f "$f" ] && echo "u|$f"; done; ' +
+  'for f in "$1"/.claude/agents/*.md; do [ -f "$f" ] && echo "p|$f"; done; true'
 
 const parseRoster = (stdout: string): RosterEntry[] => {
   const seen = new Set<string>()
   const roster: RosterEntry[] = []
 
   for (const line of stdout.split('\n')) {
-    const parts = line.trim().split('/')
+    const [tag, ...rest] = line.trim().split('|')
+    const parts = rest.join('|').split('/')
     const at = parts.lastIndexOf('agents')
-    const team = parts[at - 2]
     const name = parts[at + 1]?.replace(/\.md$/, '')
-    if (at < 2 || team === undefined || name === undefined || name === '') continue
+    const team = tag === 'u' ? 'your agents' : tag === 'p' ? 'this project' : parts[at - 2]
+    if (at < 1 || team === undefined || team === '' || name === undefined || name === '') continue
     if (seen.has(`${team}:${name}`)) continue
     seen.add(`${team}:${name}`)
     roster.push({ team, name })
@@ -141,6 +131,84 @@ const parseRam = (stdout: string): Omit<Ram, 'samples'> => {
   return { selfMb, treeMb, usedMb, totalMb }
 }
 
+// Windows has no ps or /proc: one PowerShell run lists the host's pid, the core count, the machine's memory and
+// every process (pid, parent, working set in bytes, CPU time in 100 ns, kernel time in 100 ns).
+const WIN_COMMAND = [
+  "$ErrorActionPreference='SilentlyContinue'",
+  '$s=New-CimSession',
+  '$me=(Get-CimInstance -CimSession $s Win32_Process -Filter "ProcessId=$PID" -Property ParentProcessId).ParentProcessId',
+  '$p=Get-CimInstance -CimSession $s Win32_Process -Property ProcessId,ParentProcessId,WorkingSetSize,KernelModeTime,UserModeTime',
+  '$o=Get-CimInstance -CimSession $s Win32_OperatingSystem -Property TotalVisibleMemorySize,FreePhysicalMemory',
+  '"@host $me"',
+  '"@cores $([Environment]::ProcessorCount)"',
+  '"@mem $($o.TotalVisibleMemorySize) $($o.FreePhysicalMemory)"',
+  'foreach($x in $p){ "$($x.ProcessId) $($x.ParentProcessId) $([int64]$x.WorkingSetSize) $([int64]($x.KernelModeTime+$x.UserModeTime)) $([int64]$x.KernelModeTime)" }',
+].join('; ')
+
+type WinCpu = { at: number; tree: number; idle: number }
+let lastCpu: WinCpu | undefined
+
+const parseWindows = (stdout: string, at: number): Omit<Ram, 'samples'> => {
+  const host = Number(/^@host (\d+)/m.exec(stdout)?.[1])
+  const cores = Number(/^@cores (\d+)/m.exec(stdout)?.[1]) || 1
+  const mem = /^@mem (\d+) (\d+)/m.exec(stdout)
+  const bytes = new Map<number, number>()
+  const cpu = new Map<number, number>()
+  const children = new Map<number, number[]>()
+  let idle = 0
+
+  for (const line of stdout.split('\n')) {
+    if (line.startsWith('@')) continue
+    const [pid, ppid, ws, time, kernel] = line.trim().split(/\s+/).map(Number)
+    if (pid === undefined || ppid === undefined || ws === undefined || time === undefined || kernel === undefined) continue
+    if (Number.isNaN(pid + ppid + ws + time + kernel)) continue
+    bytes.set(pid, ws)
+    cpu.set(pid, time)
+    if (pid === 0) idle = kernel
+    children.set(ppid, [...(children.get(ppid) ?? []), pid])
+  }
+
+  let selfMb: number | undefined
+  let treeMb: number | undefined
+  let cpuTreePct: number | undefined
+  let cpuSystemPct: number | undefined
+  if (bytes.has(host)) {
+    let total = 0
+    let ticks = 0
+    const queue = [host]
+    const seen = new Set<number>()
+    for (let pid = queue.pop(); pid !== undefined; pid = queue.pop()) {
+      if (seen.has(pid)) continue
+      seen.add(pid)
+      total += bytes.get(pid) ?? 0
+      ticks += cpu.get(pid) ?? 0
+      queue.push(...(children.get(pid) ?? []))
+    }
+    selfMb = (bytes.get(host) ?? 0) / 1048576
+    treeMb = total / 1048576
+    // CPU is a rate: it needs the sample before. The idle process's kernel time is the machine's idle time.
+    if (lastCpu !== undefined && at > lastCpu.at) {
+      const wall = ((at - lastCpu.at) / 1000) * 1e7 * cores
+      cpuTreePct = Math.min(100, Math.max(0, Math.round(((ticks - lastCpu.tree) / wall) * 100)))
+      cpuSystemPct = Math.min(100, Math.max(0, Math.round((1 - (idle - lastCpu.idle) / wall) * 100)))
+    }
+    lastCpu = { at, tree: ticks, idle }
+  }
+
+  const totalKb = Number(mem?.[1])
+  const freeKb = Number(mem?.[2])
+  const hasMem = mem !== null && totalKb > 0 && !Number.isNaN(freeKb)
+
+  return {
+    selfMb,
+    treeMb,
+    usedMb: hasMem ? (totalKb - freeKb) / 1024 : undefined,
+    totalMb: hasMem ? totalKb / 1024 : undefined,
+    cpuTreePct,
+    cpuSystemPct,
+  }
+}
+
 const percentOf = (part: number | undefined, whole: number | undefined) =>
   part === undefined || whole === undefined || whole <= 0
     ? undefined
@@ -148,22 +216,34 @@ const percentOf = (part: number | undefined, whole: number | undefined) =>
 
 let isBusy = false
 let ticks = 0
+let isWindows: boolean | undefined
+
+// PowerShell takes about a second, so Windows is read every other tick.
+const WIN_EVERY = 2
 
 const refresh = async ($: EngineInterface) => {
   if (isBusy) return
   isBusy = true
   try {
-    const wantsRoster = ticks++ % ROSTER_EVERY === 0
+    isWindows ??= await $.session.info().then(info => info.platform === 'windows', () => false)
+    const tick = ticks++
+    const wantsRoster = tick % ROSTER_EVERY === 0
+    const wantsRam = !isWindows || tick % WIN_EVERY === 0
+    const cwd = wantsRoster ? await $.session.cwd().catch(() => '') : ''
     const [now, list, usage, ran, scan] = await Promise.all([
       $.clock.now(),
       $.agent.list(),
       $.session.usage(),
-      $.process.run(['sh', '-c', RAM_COMMAND], { timeoutMs: 5000 }).catch(() => undefined),
+      !wantsRam
+        ? undefined
+        : isWindows
+          ? $.process.run(['powershell', '-NoProfile', '-NonInteractive', '-Command', WIN_COMMAND], { timeoutMs: 8000 }).catch(() => undefined)
+          : $.process.run(['sh', '-c', RAM_COMMAND], { timeoutMs: 5000 }).catch(() => undefined),
       wantsRoster
-        ? $.process.run(['sh', '-c', ROSTER_COMMAND], { timeoutMs: 5000 }).catch(() => undefined)
+        ? $.process.run(['sh', '-c', ROSTER_COMMAND, 'roster', cwd], { timeoutMs: 5000 }).catch(() => undefined)
         : undefined,
     ])
-    const measured = ran === undefined || ran.exitCode !== 0 ? undefined : parseRam(ran.stdout)
+    const measured = ran === undefined || ran.exitCode !== 0 ? undefined : isWindows ? parseWindows(ran.stdout, now) : parseRam(ran.stdout)
     const scanned = scan === undefined || scan.exitCode !== 0 ? undefined : parseRoster(scan.stdout)
     const next = await update($, snapshot, before => {
       const earlier = new Map(before.agents.map(one => [one.id, one]))
@@ -188,12 +268,8 @@ const refresh = async ($: EngineInterface) => {
               samples: used === undefined ? before.ram.samples : [...before.ram.samples, used].slice(-HISTORY),
             }
 
-      const roster =
-        scanned !== undefined && scanned.length > 0
-          ? scanned
-          : before.roster.length > 0
-            ? before.roster
-            : FALLBACK_ROSTER
+      // What is on disk now, even when that is nothing: a stale or made-up list would offer agents Claude can't start.
+      const roster = scanned ?? before.roster
 
       return {
         now,
@@ -201,6 +277,7 @@ const refresh = async ($: EngineInterface) => {
         roster,
         main: { tokens: usage.context.tokens, window: usage.context.window },
         ram,
+        skills: before.skills,
       }
     })
 
@@ -338,6 +415,18 @@ export const register: Register = on => {
     return next(e)
   })
 
+  // Every skill the engine expands (a /command, the Skill tool, a preload), newest first, so the pane shows which ones fire.
+  on('skill.prompt', async ($, e, next) => {
+    const result = await next(e)
+    const at = await $.clock.now()
+    await update($, snapshot, before => ({
+      ...before,
+      skills: [{ name: e.skill, at }, ...before.skills].slice(0, SKILLS_KEPT),
+    })).catch(() => undefined)
+
+    return result
+  })
+
   on('command.run', { command: 'agent-monitor' }, async $ => {
     await refresh($)
     await $.ui.open({ id: PANE, title: TITLE })
@@ -348,6 +437,7 @@ export const register: Register = on => {
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Text } = $.ui.resolve(e)
     const snap = await read($, snapshot)
+    const clockNow = await $.clock.now().catch(() => snap.now)
     const columns = Math.max(24, e.props.bodyColumns ?? 40)
     const teams = buildTeams(snap)
     const activeCount = teams.reduce((sum, team) => sum + team.active, 0)
@@ -408,14 +498,15 @@ export const register: Register = on => {
                 const one = line.agent
                 if (one === undefined) return null
                 const time = elapsed((one.endedAt ?? snap.now) - one.startTime)
-                const label = fit(line.name, columns - 5 - time.length)
+                const used = one.tokenCount > 0 ? ` · ${tokens(one.tokenCount)}` : ''
+                const label = fit(line.name, columns - 5 - time.length - (line.state === 'active' ? 0 : used.length))
 
                 if (line.state !== 'active') {
                   return (
                     <Box flexDirection="row">
                       <Text color={glyphTone(one.status)}>{'  '}{glyph(one.status)} </Text>
                       <Text color={glyphTone(one.status)}>{label}</Text>
-                      <Text dimColor> {time}</Text>
+                      <Text dimColor> {time}{used}</Text>
                     </Box>
                   )
                 }
@@ -470,6 +561,20 @@ export const register: Register = on => {
           </Box>
         )}
         {ramPercent === undefined && snap.ram.treeMb === undefined && <Text dimColor>RAM  not measured yet</Text>}
+        {(snap.ram.cpuTreePct !== undefined || snap.ram.cpuSystemPct !== undefined) && (
+          <Text>
+            CPU  claude {snap.ram.cpuTreePct ?? '?'}% · system {snap.ram.cpuSystemPct ?? '?'}%
+          </Text>
+        )}
+        <Text> </Text>
+        <Text bold>Skills</Text>
+        {snap.skills.length === 0 ? (
+          <Text dimColor>{'  none used yet'}</Text>
+        ) : (
+          snap.skills.slice(0, SKILLS_SHOWN).map(one => (
+            <Text dimColor>{fit(`  /${one.name} · ${elapsed(clockNow - one.at)} ago`, columns)}</Text>
+          ))
+        )}
       </Box>
     )
   })
