@@ -19,7 +19,7 @@ The buttons that put text into the chat send nothing to PlatformNEX. Text that c
 
 ## When the pane opens by itself
 
-Only in a PlatformNEX repo. At start the pane opens if the folder's git remote is under `nx1-org` or `ivedha-tech`, or, for a folder of repos (PNEX3, say), if any repo in it is (no sign-in needed). For any other repo (TalentNEX, say) it opens once you are signed in and PlatformNEX says the repo belongs to a System; a folder holding several repos opens if any of them does. Everywhere else it stays closed, and `/pnx-context` opens it by hand in any folder (it is also how to sign in from a repo PlatformNEX does not know yet).
+Only in a PlatformNEX repo. At start the pane opens if the folder's git remote is under `nx1-org` or `ivedha-tech`, or, for a folder of repos (PNEX3, say), if any repo right under it (one level down, no deeper) is (no sign-in needed). For any other repo (TalentNEX, say) it opens once you are signed in and PlatformNEX says the repo belongs to a System; a folder holding several repos opens if any of them does. Everywhere else it stays closed, and `/pnx-context` opens it by hand in any folder (it is also how to sign in from a repo PlatformNEX does not know yet).
 
 ## Set up (once per person)
 

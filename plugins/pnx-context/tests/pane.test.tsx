@@ -1592,3 +1592,14 @@ test('the pane opens by itself in a folder of repos when one is a PlatformNEX re
 
   expect(opened).toEqual(['pnx-context'])
 })
+
+test('only one folder level down is looked at: a PlatformNEX repo two levels down does not open the pane', { options: OPTIONS }, async ($, on) => {
+  const clock = mock.clock(on, { now: Date.parse('2026-12-21T09:30:00Z') })
+  const opened: string[] = []
+  stubWorld(on, [], { opened, signedOut: true, scan: '/w/team/gateway\thttps://github.com/nx1-org/gateway.git\tmain\tabc2\n', cwd: '/w' })
+
+  await $.session.start({ cwd: '/w', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+
+  expect(opened).toEqual([])
+})

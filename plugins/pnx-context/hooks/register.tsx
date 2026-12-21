@@ -200,12 +200,12 @@ const startWorker = async ($: EngineInterface, cfg: Cfg): Promise<void> => {
  * a time, so the folders right under `dir` (where repositories usually are) are read first; it stops at MAX_SCAN_DIRS
  * folders read or SCAN_BUDGET_MS, keeping what it found.
  */
-const findRepos = async ($: EngineInterface, dir: string): Promise<string[]> => {
+const findRepos = async ($: EngineInterface, dir: string, maxDepth = SCAN_DEPTH): Promise<string[]> => {
   const found: string[] = []
   const deadline = (await $.clock.now()) + SCAN_BUDGET_MS
   let reads = 0
   let level = [normalizePath(dir)]
-  for (let depth = 0; depth <= SCAN_DEPTH && level.length > 0; depth += 1) {
+  for (let depth = 0; depth <= maxDepth && level.length > 0; depth += 1) {
     const next: string[] = []
     for (const path of level) {
       const left = deadline - (await $.clock.now())
@@ -220,7 +220,7 @@ const findRepos = async ($: EngineInterface, dir: string): Promise<string[]> => 
       if (entries === undefined) return found
       if (entries.some(e => e.name === '.git')) found.push(path)
       // Symbolic links are `other`, so they are not followed, as find does not follow them.
-      if (depth < SCAN_DEPTH) for (const e of entries) if (e.kind === 'dir' && !SCAN_SKIP.has(e.name)) next.push(`${path === '/' || path.endsWith(':/') ? path : `${path}/`}${e.name}`)
+      if (depth < maxDepth) for (const e of entries) if (e.kind === 'dir' && !SCAN_SKIP.has(e.name)) next.push(`${path === '/' || path.endsWith(':/') ? path : `${path}/`}${e.name}`)
     }
     level = next
   }
@@ -392,7 +392,7 @@ const refresh = async ($: EngineInterface, cfg: Cfg | undefined, force: boolean)
     const result: Data = { at: now, status: failed !== undefined && filled.every(v => v.lookup !== 'found') ? 'error' : 'ok', error: failed, repos: filled }
     isRefused = result.status === 'error' && result.error === SIGNED_OUT
     await update($, data, () => result)
-    await openIfKnown($, filled).catch(() => undefined)
+    await openIfKnown($, cwd, filled).catch(() => undefined)
 
     const active = filled.find(v => v.root === activeRoot)?.matches[0]
     $.ui.status(active === undefined ? undefined : statusText(active.name, active.health?.status ?? 'unknown', nextItems(active.title ?? active.name, active.health, active.releases ?? [], now).length))
@@ -890,8 +890,8 @@ const openIfPnxOrg = async ($: EngineInterface): Promise<void> => {
   const isPnx = (remote: string): boolean => remote !== '' && isRepoUrl(remote) && isPnxOrgRepo(remote)
   const own = await git(cwd)
   if (isPnx(own)) return openPane($)
-  // Not a repo with a remote: look through the folders under it, as the pane does, a few at a time.
-  const roots = own === '' ? await findRepos($, cwd).catch(() => []) : []
+  // Not a repo with a remote: look one level down only (the repos right under this folder), a few at a time.
+  const roots = own === '' ? await findRepos($, cwd, 1).catch(() => []) : []
   for (let i = 0; i < roots.length && !isPaneOpened; i += GIT_BATCH) {
     const remotes = await Promise.all(roots.slice(i, i + GIT_BATCH).map(git))
     if (remotes.some(isPnx)) return openPane($)
@@ -899,9 +899,18 @@ const openIfPnxOrg = async ($: EngineInterface): Promise<void> => {
 }
 
 /** After a refresh: any repo found is under a PlatformNEX organisation, or PlatformNEX itself knows it (TalentNEX, say). */
-const openIfKnown = async ($: EngineInterface, views: RepoView[]): Promise<void> => {
+const openIfKnown = async ($: EngineInterface, cwd: string, views: RepoView[]): Promise<void> => {
   if (isPaneOpened) return
-  if (views.some(v => v.matches.length > 0 || (v.remote !== undefined && isRepoUrl(v.remote) && isPnxOrgRepo(v.remote)))) await openPane($)
+  // The folder itself or a repo right under it, as at start; nothing deeper.
+  const base = normalizePath(cwd)
+  const isNear = (root: string): boolean => {
+    const path = normalizePath(root)
+    if (path === base) return true
+    const rest = path.startsWith(`${base === '/' ? '' : base}/`) ? path.slice(base.length + (base === '/' ? 0 : 1)) : undefined
+
+    return rest !== undefined && !rest.includes('/')
+  }
+  if (views.some(v => isNear(v.root) && (v.matches.length > 0 || (v.remote !== undefined && isRepoUrl(v.remote) && isPnxOrgRepo(v.remote))))) await openPane($)
 }
 
 export const register: Register = (on, options) => {
