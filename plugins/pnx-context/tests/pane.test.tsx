@@ -84,6 +84,8 @@ const stubWorld = (
     runs?: (readonly string[])[]
     /** What the clipboard was given. */
     copied?: string[]
+    /** Every time the pane was asked to open. */
+    opened?: string[]
     /** Every line written to a log. */
     logs?: string[]
     /**
@@ -129,7 +131,11 @@ const stubWorld = (
     return { value: { code: 1, signal: null } }
   })
   on('command.register', () => ({ value: { command: 'pnx-context' } }))
-  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('ui.open', (_, e) => {
+    opts.opened?.push(e.id)
+
+    return { value: { isPlaced: true } }
+  })
   on('ui.status', () => ({ value: undefined }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.cwd', () => ({ value: '/w/gateway' }))
@@ -1520,5 +1526,55 @@ test('a configured address that is not built in is offered and picked, not repla
 
   expect(await ui.find({ key: 'env-own' })).toBeDefined()
   expect((await ui.find({ key: 'env-own' }))?.text).toMatch(/portal\.other\.example/)
+  await ui.unmount()
+})
+
+test('the pane opens by itself in a repo of PlatformNEX\'s organisations, once', { options: OPTIONS }, async ($, on) => {
+  const clock = mock.clock(on, { now: Date.parse('2026-12-21T09:30:00Z') })
+  const opened: string[] = []
+  stubWorld(on, [], { opened, signedOut: true })
+
+  await $.session.start({ cwd: '/w/gateway', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+
+  // SCAN's repo is under ivedha-tech: no sign-in or lookup needed.
+  expect(opened).toEqual(['pnx-context'])
+})
+
+test('the pane stays closed in a repo outside PlatformNEX', { options: OPTIONS }, async ($, on) => {
+  const clock = mock.clock(on, { now: Date.parse('2026-12-21T09:30:00Z') })
+  const opened: string[] = []
+  stubWorld(on, [], { opened, signedOut: true, scan: '/w/gateway\thttps://github.com/someone/blog.git\tmain\tabc1234\n', byRepo: { success: true, data: { items: [] } } })
+
+  await $.session.start({ cwd: '/w/gateway', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+  expect(opened).toEqual([])
+})
+
+test('the pane stays closed in a folder with no repo', { options: OPTIONS }, async ($, on) => {
+  const clock = mock.clock(on, { now: Date.parse('2026-12-21T09:30:00Z') })
+  const opened: string[] = []
+  stubWorld(on, [], { opened, signedOut: true, scan: '\n' })
+
+  await $.session.start({ cwd: '/w/empty', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+  expect(opened).toEqual([])
+})
+
+test('a repo of another organisation opens the pane once signed in, when PlatformNEX knows it', { options: OPTIONS }, async ($, on) => {
+  const clock = mock.clock(on, { now: Date.parse('2026-12-21T09:30:00Z') })
+  const opened: string[] = []
+  // Signed in (the default fake pnx) and BY_REPO's default answer lists the repo's component.
+  const sent: Sent[] = []
+  mock.store(on, {})
+  stubWorld(on, sent, { opened, scan: '/w/gateway\thttps://github.com/other-org/talentnex-api.git\tmain\tabc1234\n' })
+
+  await $.session.start({ cwd: '/w/gateway', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await clock.settle()
+
+  expect(sent.some(r => r.url.includes('/by-repo'))).toBe(true)
+  expect(opened).toEqual(['pnx-context'])
   await ui.unmount()
 })

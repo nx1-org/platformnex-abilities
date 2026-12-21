@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { bar, baseName, capEnd, statusText, dedupeByRemote, deploySteps, envRows, isAbsolutePath, isLinkedWorktree, liveRelease, nextItems, normalizePath, parsePhases, parseReleases, reviewProgress, rootContaining, scannedRepo, took } from '../hooks/lib'
+import { bar, baseName, capEnd, statusText, dedupeByRemote, deploySteps, envRows, isAbsolutePath, isLinkedWorktree, isPnxOrgRepo, liveRelease, nextItems, normalizePath, parsePhases, parseReleases, repoOrg, reviewProgress, rootContaining, scannedRepo, took } from '../hooks/lib'
 
 test('a folder is spelled one way on every OS', () => {
   expect(normalizePath('C:\\work\\Agentic-portal\\')).toBe('c:/work/Agentic-portal')
@@ -139,4 +139,15 @@ test('a long version is cut from the front so its last part, which tells version
   expect(capEnd('platformnex-qa-v0.0.123', 40)).toBe('platformnex-qa-v0.0.123')
   expect(capEnd('platformnex-qa-v0.0.123', 12)).toBe('…qa-v0.0.123')
   expect(capEnd('x', 0)).toBe('…')
+})
+
+test('a remote is told as a PlatformNEX organisation\'s by its owner, in any spelling', () => {
+  expect(repoOrg('https://github.com/nx1-org/platformnex-gateway.git')).toBe('nx1-org')
+  expect(repoOrg('git@github.com:IVedha-Tech/portal.git')).toBe('ivedha-tech')
+  expect(repoOrg('https://user:tok@github.com/nx1-org/x')).toBe('nx1-org')
+  expect(repoOrg('not a url')).toBeUndefined()
+  expect(isPnxOrgRepo('git@github.com:nx1-org/x.git')).toBe(true)
+  expect(isPnxOrgRepo('https://github.com/ivedha-tech/x')).toBe(true)
+  expect(isPnxOrgRepo('https://github.com/someone/nx1-org')).toBe(false)
+  expect(isPnxOrgRepo('https://github.com/nx1-org-fork/x')).toBe(false)
 })

@@ -17,6 +17,7 @@ import {
   capEnd,
   healthTone,
   isAbsolutePath,
+  isPnxOrgRepo,
   isDeploying,
   isOpenRelease,
   isRepoUrl,
@@ -391,6 +392,7 @@ const refresh = async ($: EngineInterface, cfg: Cfg | undefined, force: boolean)
     const result: Data = { at: now, status: failed !== undefined && filled.every(v => v.lookup !== 'found') ? 'error' : 'ok', error: failed, repos: filled }
     isRefused = result.status === 'error' && result.error === SIGNED_OUT
     await update($, data, () => result)
+    await openIfKnown($, filled).catch(() => undefined)
 
     const active = filled.find(v => v.root === activeRoot)?.matches[0]
     $.ui.status(active === undefined ? undefined : statusText(active.name, active.health?.status ?? 'unknown', nextItems(active.title ?? active.name, active.health, active.releases ?? [], now).length))
@@ -863,6 +865,36 @@ async function serve($: EngineInterface, cfg: Cfg | undefined, name: string, arg
   }
 }
 
+/** The pane opens by itself only in a PlatformNEX repo; /pnx-context opens it anywhere. */
+let isPaneOpened = false
+
+/** Opens the pane, once, from whichever check first finds a PlatformNEX repo. */
+const openPane = async ($: EngineInterface): Promise<void> => {
+  if (isPaneOpened) return
+  isPaneOpened = true
+  await $.ui.open({ id: PANE, title: TITLE })
+}
+
+/**
+ * At Claude Code's start, with no network and no scan: whether the folder itself is a repo under a PlatformNEX
+ * organisation (its git remote). A folder of several repos, or a repo of another organisation, is decided later, from
+ * the refresh (openIfKnown).
+ */
+const openIfPnxOrg = async ($: EngineInterface): Promise<void> => {
+  const cwd = await $.session.cwd()
+  const remote = await $.process
+    .run(['git', '-C', cwd, 'remote', 'get-url', 'origin'], { timeoutMs: 10_000 })
+    .then(r => (r.exitCode === 0 ? r.stdout.trim() : ''))
+    .catch(() => '')
+  if (remote !== '' && isRepoUrl(remote) && isPnxOrgRepo(remote)) await openPane($)
+}
+
+/** After a refresh: any repo found is under a PlatformNEX organisation, or PlatformNEX itself knows it (TalentNEX, say). */
+const openIfKnown = async ($: EngineInterface, views: RepoView[]): Promise<void> => {
+  if (isPaneOpened) return
+  if (views.some(v => v.matches.length > 0 || (v.remote !== undefined && isRepoUrl(v.remote) && isPnxOrgRepo(v.remote)))) await openPane($)
+}
+
 export const register: Register = (on, options) => {
   // The signed-in connection; nothing before a sign-in or after Disconnect.
   const activeCfg = (): Cfg | undefined => liveCfg
@@ -892,7 +924,9 @@ export const register: Register = (on, options) => {
 
   on('session.start', async ($, e, next) => {
     await $.command.register({ name: 'pnx-context', description: 'Show the PlatformNEX component, health and releases for this repo' })
-    void $.ui.open({ id: PANE, title: TITLE })
+    isPaneOpened = false
+    // Only in a PlatformNEX repo: its remote's organisation now; anything else once the refresh has looked.
+    void openIfPnxOrg($).catch(() => undefined)
     if (activeCfg() !== undefined) void registerPlanTool($)
     void refresh($, activeCfg(), true).catch(() => undefined)
     keepWorker($, activeWorkerCfg())
@@ -917,7 +951,7 @@ export const register: Register = (on, options) => {
     const cfg = activeCfg()
     if (word === 'setup') return { text: setupText(options) }
     if (word === 'check') return { text: await checkText($, options) }
-    await $.ui.open({ id: PANE, title: TITLE })
+    await openPane($)
     void refresh($, cfg, e.args.trim() === 'refresh').catch(() => undefined)
 
     return { text: cfg === undefined ? 'PlatformNEX pane opened, but it is not set up yet. Run /pnx-context setup.' : 'PlatformNEX pane opened. If it shows an error, run /pnx-context check.' }

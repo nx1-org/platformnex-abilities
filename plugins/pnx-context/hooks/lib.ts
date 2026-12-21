@@ -37,6 +37,23 @@ export const normalizeRepoUrl = (url: string): string =>
 /** Whether this looks like `https://host/owner/name` or `git@host:owner/name`, which is all the gateway takes. */
 export const isRepoUrl = (url: string): boolean => /^(https?:\/\/[^/\s]+\/[^/\s]+\/[^/\s]+|git@[^:\s]+:[^/\s]+\/[^/\s]+)\/?$/i.test(url)
 
+/** The GitHub organisations PlatformNEX repos live in (nx1-org now, ivedha-tech before the move). A quick first filter only. */
+export const PNX_ORGS: readonly string[] = ['nx1-org', 'ivedha-tech']
+
+/** The owner part of `https://host/owner/name` or `git@host:owner/name`, lower case; undefined when it is neither. */
+export const repoOrg = (url: string): string | undefined => {
+  const hit = /^(?:https?:\/\/[^/\s]+\/|git@[^:\s]+:)([^/\s]+)\/[^/\s]+\/?$/i.exec(cleanRemote(url))
+
+  return hit?.[1]?.toLowerCase()
+}
+
+/** Whether a remote is under one of PlatformNEX's organisations. */
+export const isPnxOrgRepo = (url: string): boolean => {
+  const org = repoOrg(url)
+
+  return org !== undefined && PNX_ORGS.includes(org)
+}
+
 /** The key goes only to https, or to this machine while developing. */
 export const safeBaseUrl = (value: unknown): string | undefined => {
   if (typeof value !== 'string') return undefined
