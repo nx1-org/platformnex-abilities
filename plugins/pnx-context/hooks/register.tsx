@@ -876,17 +876,26 @@ const openPane = async ($: EngineInterface): Promise<void> => {
 }
 
 /**
- * At Claude Code's start, with no network and no scan: whether the folder itself is a repo under a PlatformNEX
- * organisation (its git remote). A folder of several repos, or a repo of another organisation, is decided later, from
- * the refresh (openIfKnown).
+ * At Claude Code's start, with no network and without waiting for a sign-in: whether the folder is a repo under a
+ * PlatformNEX organisation (its git remote), or, when it is a folder of repos (like PNEX3), whether any repo in it is.
+ * A repo of another organisation is decided later, from the refresh (openIfKnown), once signed in.
  */
 const openIfPnxOrg = async ($: EngineInterface): Promise<void> => {
   const cwd = await $.session.cwd()
-  const remote = await $.process
-    .run(['git', '-C', cwd, 'remote', 'get-url', 'origin'], { timeoutMs: 10_000 })
-    .then(r => (r.exitCode === 0 ? r.stdout.trim() : ''))
-    .catch(() => '')
-  if (remote !== '' && isRepoUrl(remote) && isPnxOrgRepo(remote)) await openPane($)
+  const git = (root: string) =>
+    $.process
+      .run(['git', '-C', root, 'remote', 'get-url', 'origin'], { timeoutMs: 10_000 })
+      .then(r => (r.exitCode === 0 ? r.stdout.trim() : ''))
+      .catch(() => '')
+  const isPnx = (remote: string): boolean => remote !== '' && isRepoUrl(remote) && isPnxOrgRepo(remote)
+  const own = await git(cwd)
+  if (isPnx(own)) return openPane($)
+  // Not a repo with a remote: look through the folders under it, as the pane does, a few at a time.
+  const roots = own === '' ? await findRepos($, cwd).catch(() => []) : []
+  for (let i = 0; i < roots.length && !isPaneOpened; i += GIT_BATCH) {
+    const remotes = await Promise.all(roots.slice(i, i + GIT_BATCH).map(git))
+    if (remotes.some(isPnx)) return openPane($)
+  }
 }
 
 /** After a refresh: any repo found is under a PlatformNEX organisation, or PlatformNEX itself knows it (TalentNEX, say). */

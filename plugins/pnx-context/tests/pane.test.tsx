@@ -86,6 +86,8 @@ const stubWorld = (
     copied?: string[]
     /** Every time the pane was asked to open. */
     opened?: string[]
+    /** The session's folder, when it is not /w/gateway. */
+    cwd?: string
     /** Every line written to a log. */
     logs?: string[]
     /**
@@ -138,7 +140,7 @@ const stubWorld = (
   })
   on('ui.status', () => ({ value: undefined }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
-  on('session.cwd', () => ({ value: '/w/gateway' }))
+  on('session.cwd', () => ({ value: opts.cwd ?? '/w/gateway' }))
   // The repositories on disk, from `scan`'s lines (folder, remote, branch, short sha): the folders listed and git's answers.
   const repos = (opts.scan ?? SCAN)
     .split('\n')
@@ -1577,4 +1579,16 @@ test('a repo of another organisation opens the pane once signed in, when Platfor
   expect(sent.some(r => r.url.includes('/by-repo'))).toBe(true)
   expect(opened).toEqual(['pnx-context'])
   await ui.unmount()
+})
+
+test('the pane opens by itself in a folder of repos when one is a PlatformNEX repo, even signed out', { options: OPTIONS }, async ($, on) => {
+  const clock = mock.clock(on, { now: Date.parse('2026-12-21T09:30:00Z') })
+  const opened: string[] = []
+  const scan = '/w/blog\thttps://github.com/someone/blog.git\tmain\tabc1\n/w/gateway\thttps://github.com/nx1-org/gateway.git\tmain\tabc2\n'
+  stubWorld(on, [], { opened, signedOut: true, scan, cwd: '/w' })
+
+  await $.session.start({ cwd: '/w', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+
+  expect(opened).toEqual(['pnx-context'])
 })
