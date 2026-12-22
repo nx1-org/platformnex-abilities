@@ -1,6 +1,6 @@
 {
   "name": "agent-monitor",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "A pane showing each agent's progress and context use, plus the RAM this session and the machine are using. Opt-in; reads ps and vm_stat every 3 seconds (PowerShell every 6 on Windows). Also lists the skills that fire.",
   "types": "./types/index.d.ts"
 }

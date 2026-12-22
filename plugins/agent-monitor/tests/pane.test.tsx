@@ -309,3 +309,39 @@ test('an agent inside a tool is tagged with that tool while it runs, and the tag
   expect(await ui.find({ type: 'Text', text: /in Bash/ })).toBeUndefined()
   await ui.unmount()
 })
+
+test('built-in group counts every running agent, and RAM, CPU and skills sit above the agent groups', async ($, on) => {
+  const clock = mock.clock(on, { now: 200_000 })
+  const base = { ...AGENT, startTime: 199_000, contextWindowSize: 1_000_000, status: 'running', taskStatus: 'running', label: 'x', tokenSamples: [] }
+
+  on('command.register', () => ({ value: { command: 'agent-monitor' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('ui.status', () => ({ value: undefined }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('agent.list', () => ({
+    value: [
+      { ...base, id: '1', type: 'Explore', description: 'a', tokenCount: 0 },
+      { ...base, id: '2', type: 'Explore', description: 'b', tokenCount: 4000 },
+      { ...base, id: '3', type: 'general-purpose', description: 'c', tokenCount: 0 },
+      { ...base, id: '4', type: 'general-purpose', description: 'd', tokenCount: 0 },
+    ],
+  }))
+  on('session.usage', () => ({ value: { startedAt: 0, context: { tokens: 0, window: 200_000, percent: 0 }, rateLimits: [] } }))
+  on('process.run', () => ({ value: { exitCode: 1, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const has = async (text: RegExp) => (await ui.find({ type: 'Text', text }))?.text
+
+  // Four agents of two kinds: 4 of 4, not 4 of 2.
+  expect(await has(/4\/4/)).toMatch(/4\/4/)
+  expect(await has(/4\/2/)).toBeUndefined()
+  // Before its first token reading an agent says so, instead of a made-up 0/1.0M.
+  expect(await has(/waiting for the first reading/)).toBeDefined()
+  expect(await has(/0\/1\.0M/)).toBeUndefined()
+  // RAM sits above the group list, so a long list cannot push it off the pane.
+  const nodes = await ui.findAll({ type: 'Text', text: /RAM|built-in/ })
+  expect(nodes[0]?.text).toMatch(/RAM/)
+  await ui.unmount()
+})

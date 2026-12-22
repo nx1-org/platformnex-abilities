@@ -455,7 +455,7 @@ const buildTeams = (snap: Snapshot): Team[] => {
   if (others.length > 0) {
     teams.push({
       name: 'built-in',
-      total: new Set(others.map(line => line.name)).size,
+      total: others.length,
       active: others.filter(line => line.state === 'active').length,
       lines: others,
     })
@@ -556,6 +556,41 @@ export const register: Register = on => {
             · {count(s => s === 'completed')} done · {count(s => s === 'failed' || s === 'killed')} failed
           </Text>
         </Box>
+        <Box flexDirection="row">
+          <Text dimColor>{'main ctx '}</Text>
+          {meter(mainPercent, snap.main.tokens ?? 0, snap.main.window)}
+        </Box>
+        {snap.ram.treeMb !== undefined && (
+          <Text>
+            RAM  claude {gb(snap.ram.selfMb ?? 0)} (with children {gb(snap.ram.treeMb)})
+          </Text>
+        )}
+        {ramPercent !== undefined && (
+          <Box flexDirection="row">
+            <Text>
+              {snap.ram.treeMb === undefined ? 'RAM  ' : '     '}system {((snap.ram.usedMb ?? 0) / 1024).toFixed(1)} /{' '}
+              {Math.round((snap.ram.totalMb ?? 0) / 1024)} GB{' '}
+            </Text>
+            <Text color={tone(ramPercent)}>
+              {ramPercent}% {spark(snap.ram.samples, 100)}
+            </Text>
+          </Box>
+        )}
+        {ramPercent === undefined && snap.ram.treeMb === undefined && <Text dimColor>RAM  not measured yet</Text>}
+        {(snap.ram.cpuTreePct !== undefined || snap.ram.cpuSystemPct !== undefined) && (
+          <Text>
+            CPU  claude {snap.ram.cpuTreePct ?? '?'}% · system {snap.ram.cpuSystemPct ?? '?'}%
+          </Text>
+        )}
+        <Text> </Text>
+        <Text bold>Skills</Text>
+        {snap.skills.length === 0 ? (
+          <Text dimColor>{'  none used yet'}</Text>
+        ) : (
+          snap.skills.slice(0, SKILLS_SHOWN).map(one => (
+            <Text dimColor>{fit(`  /${one.name} · ${elapsed(clockNow - one.at)} ago`, columns)}</Text>
+          ))
+        )}
         <Text> </Text>
         {teams.map(team => {
           const tally = `${team.active}/${team.total}`
@@ -606,7 +641,7 @@ export const register: Register = on => {
                     {one.description !== '' && <Text dimColor>{fit(`      ${one.description}`, columns)}</Text>}
                     <Box flexDirection="row">
                       <Text dimColor>{'      ctx '}</Text>
-                      {meter(percent, one.tokenCount, one.window)}
+                      {one.tokenCount === 0 ? <Text dimColor>waiting for the first reading</Text> : meter(percent, one.tokenCount, one.window)}
                     </Box>
                     {(trend !== '' || one.tag !== undefined) && (
                       <Box flexDirection="row">
@@ -625,41 +660,6 @@ export const register: Register = on => {
             </Box>
           )
         })}
-        <Box flexDirection="row">
-          <Text dimColor>{'main ctx '}</Text>
-          {meter(mainPercent, snap.main.tokens ?? 0, snap.main.window)}
-        </Box>
-        {snap.ram.treeMb !== undefined && (
-          <Text>
-            RAM  claude {gb(snap.ram.selfMb ?? 0)} (with children {gb(snap.ram.treeMb)})
-          </Text>
-        )}
-        {ramPercent !== undefined && (
-          <Box flexDirection="row">
-            <Text>
-              {snap.ram.treeMb === undefined ? 'RAM  ' : '     '}system {((snap.ram.usedMb ?? 0) / 1024).toFixed(1)} /{' '}
-              {Math.round((snap.ram.totalMb ?? 0) / 1024)} GB{' '}
-            </Text>
-            <Text color={tone(ramPercent)}>
-              {ramPercent}% {spark(snap.ram.samples, 100)}
-            </Text>
-          </Box>
-        )}
-        {ramPercent === undefined && snap.ram.treeMb === undefined && <Text dimColor>RAM  not measured yet</Text>}
-        {(snap.ram.cpuTreePct !== undefined || snap.ram.cpuSystemPct !== undefined) && (
-          <Text>
-            CPU  claude {snap.ram.cpuTreePct ?? '?'}% · system {snap.ram.cpuSystemPct ?? '?'}%
-          </Text>
-        )}
-        <Text> </Text>
-        <Text bold>Skills</Text>
-        {snap.skills.length === 0 ? (
-          <Text dimColor>{'  none used yet'}</Text>
-        ) : (
-          snap.skills.slice(0, SKILLS_SHOWN).map(one => (
-            <Text dimColor>{fit(`  /${one.name} · ${elapsed(clockNow - one.at)} ago`, columns)}</Text>
-          ))
-        )}
       </Box>
     )
   })
