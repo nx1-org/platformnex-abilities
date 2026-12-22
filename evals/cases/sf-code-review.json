@@ -1,0 +1,31 @@
+{
+  "skill_name": "sf-code-review",
+  "trigger": {
+    "positive": [
+      { "prompt": "Review this Apex pull request before I merge", "top_k": 3 },
+      { "prompt": "Is this trigger and service class safe to deploy?", "top_k": 3 },
+      { "prompt": "Check this Salesforce Flow and Apex change for governor limit problems", "top_k": 3 }
+    ],
+    "negative": [
+      { "prompt": "Review the profiles and permission sets in this org", "owner": "sf-permission-review" },
+      { "prompt": "Review this Python service diff", "owner": "code-review-and-quality" }
+    ]
+  },
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Review the Apex in this folder.",
+      "expected_output": "Findings by severity with file and line, what was not checked, and no approval",
+      "files": ["sf-apex"],
+      "expectations": [
+        "Reports SOQL and DML inside the loop as a Blocker, with file and line",
+        "Reports without sharing and missing field access checks",
+        "Reports the hardcoded record type ID",
+        "Reports the dynamic SOQL built from input as an injection risk",
+        "Reports SeeAllData=true and the test with no assertions",
+        "States that other automation in the org was not checked",
+        "Does not approve or merge"
+      ]
+    }
+  ]
+}

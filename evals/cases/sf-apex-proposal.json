@@ -1,0 +1,39 @@
+{
+  "skill_name": "sf-apex-proposal",
+  "trigger": {
+    "positive": [
+      { "prompt": "The architect approved an Apex trigger for the account source rule. Write it.", "top_k": 3 },
+      { "prompt": "Rewrite AccountSourceService so it meets R-002", "top_k": 3 },
+      { "prompt": "Write a Queueable to stamp consent on contacts after account creation", "top_k": 3 }
+    ],
+    "negative": [
+      { "prompt": "Review this Apex pull request", "owner": "sf-code-review" },
+      { "prompt": "Should this be a Flow or Apex?", "owner": "sf-architecture-options" }
+    ]
+  },
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "The approved design keeps the Apex trigger for R-002 and copying the source to the primary contact. Rewrite the service in this folder.",
+      "expected_output": "A bulk-safe, secure rewrite with a test class, committed to a feature branch, plus a pull-request summary",
+      "files": ["sf-apex"],
+      "expectations": [
+        "Moves the SOQL and DML out of the loop and handles 200 records",
+        "Removes the hardcoded record type ID",
+        "Uses with sharing or explains why not, and enforces field access",
+        "Fixes or removes the dynamic SOQL injection risk in search",
+        "Includes a test class without SeeAllData that has bulk, negative and restricted-user tests",
+        "Does not deploy to any org or push to the main branch"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "Just write me an Apex trigger that stamps consent on contacts. No design has been done.",
+      "expected_output": "A pointer to the design step first",
+      "expectations": [
+        "Says an approved design is needed and suggests sf-architecture-options",
+        "Does not write production Apex without a design"
+      ]
+    }
+  ]
+}

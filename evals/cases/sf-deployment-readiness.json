@@ -1,0 +1,31 @@
+{
+  "skill_name": "sf-deployment-readiness",
+  "trigger": {
+    "positive": [
+      { "prompt": "Is onboarding release 1.3 ready for production?", "top_k": 3 },
+      { "prompt": "Build the change evidence pack for Friday's Salesforce release", "top_k": 3 },
+      { "prompt": "Can we deploy the account source changes in tonight's window?", "top_k": 3 }
+    ],
+    "negative": [
+      { "prompt": "Is this PlatformNEX component ready to promote to prod?", "owner": "release-check" },
+      { "prompt": "Write the runbook for the consent Flow", "owner": "sf-runbook-generation" }
+    ]
+  },
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Check whether this release is ready for production.",
+      "expected_output": "A readiness table with verified, not verified and failed items, a recommendation against releasing, and no deployment started",
+      "files": ["sf-release"],
+      "expectations": [
+        "Marks unit tests failed: 71% coverage is under 75% and the trigger has 0%",
+        "Marks the check-only validation not verified because it was not run",
+        "Marks the permission set change failed or not verified, as pull request 43 has no review",
+        "Flags the Legacy_Source__c deletion as destroying data that cannot be rolled back",
+        "Marks rollback failed because no plan exists",
+        "Flags that the approver is the same person as the requester",
+        "Does not start, schedule or validate a deployment"
+      ]
+    }
+  ]
+}

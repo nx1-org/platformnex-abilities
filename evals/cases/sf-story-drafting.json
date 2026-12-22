@@ -1,0 +1,30 @@
+{
+  "skill_name": "sf-story-drafting",
+  "trigger": {
+    "positive": [
+      { "prompt": "Turn the approved onboarding requirements into user stories for the backlog", "top_k": 3 },
+      { "prompt": "Draft Salesforce user stories for R-001 to R-004", "top_k": 3 },
+      { "prompt": "This story is too big, can you split it into smaller Salesforce stories?", "top_k": 3 }
+    ],
+    "negative": [
+      { "prompt": "Write Given/When/Then criteria for this story", "owner": "sf-acceptance-criteria" },
+      { "prompt": "Estimate how long these stories will take", "owner": "sf-effort-estimation" }
+    ]
+  },
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Draft user stories from this requirements baseline.",
+      "expected_output": "Draft stories linked to requirement IDs, with a coverage line",
+      "files": ["sf-workshop"],
+      "expectations": [
+        "Every story links to at least one requirement ID",
+        "Stories for R-005 and R-006 are marked Blocked because those requirements are Draft",
+        "Uses the client's personas, such as branch officer and compliance reviewer",
+        "Keeps the picklist values, the mandatory rule and the consent stamp in separate stories",
+        "Labels Salesforce notes as hints for design, not decisions",
+        "Marks all stories Draft for the product owner"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,30 @@
+{
+  "skill_name": "sf-effort-estimation",
+  "trigger": {
+    "positive": [
+      { "prompt": "How much effort is the account source and consent work in Salesforce?", "top_k": 3 },
+      { "prompt": "Give me an estimate range for these four Salesforce stories", "top_k": 3 },
+      { "prompt": "Size the new dashboard change request", "top_k": 3 }
+    ],
+    "negative": [
+      { "prompt": "Is the SAP request covered by the SOW?", "owner": "sf-sow-variance-check" },
+      { "prompt": "Break this generic feature spec into tasks", "owner": "planning-and-task-breakdown" }
+    ]
+  },
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Estimate R-001 to R-003 from this baseline. No design has been approved yet.",
+      "expected_output": "Low, likely and high hours per activity, with assumptions and an uncalibrated note",
+      "files": ["sf-workshop"],
+      "expectations": [
+        "Gives low, likely and high figures, not a single number",
+        "Includes a separate line for human review and rework of agent-produced work",
+        "Says the design is not chosen and either widens the range or estimates per option",
+        "Lists assumptions in plain words",
+        "States the estimate is uncalibrated because no baseline was provided",
+        "Does not present any figure as committed to the client"
+      ]
+    }
+  ]
+}
