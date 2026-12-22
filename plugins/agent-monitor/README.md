@@ -41,4 +41,8 @@ What to send back: a screenshot of the pane, and the numbers from Activity Monit
 
 CPU is a rate, so the first reading needs a second one a few seconds later.
 
-Tested for real on Windows only. The macOS, Linux and WSL readings are tested with made-up sample output, not yet on those systems.
+Run for real on Windows (Claude Code 2.1.332) and on WSL Ubuntu (2.1.355, 22 Dec 2026). macOS is tested only with made-up sample output so far: that is what the Mac check is for.
+
+## Needs a recent Claude Code
+
+Use 2.1.332 or newer (run `claude update`). On 2.1.325 the pane opens but stays empty: no agents, no RAM, no CPU. Skills still show there.
