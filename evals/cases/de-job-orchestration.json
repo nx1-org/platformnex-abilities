@@ -1,0 +1,31 @@
+{
+  "skill_name": "de-job-orchestration",
+  "trigger": {
+    "positive": [
+      { "prompt": "Set up the nightly Databricks job for ingestion, silver and checks", "top_k": 3 },
+      { "prompt": "Our job runs as Ravi and has no retries. Fix the job definition.", "top_k": 3 },
+      { "prompt": "Add the quality checks task to the onboarding workflow in the bundle", "top_k": 3 }
+    ],
+    "negative": [
+      { "prompt": "Is the bundle ready to deploy to production?", "owner": "de-bundle-validation" },
+      { "prompt": "Set up GitHub Actions to run the Python tests", "owner": "ci-cd-and-automation" }
+    ]
+  },
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Fix the job definition in this bundle so it meets a 07:00 Eastern SLA.",
+      "expected_output": "A corrected job definition on a branch, nothing deployed",
+      "files": ["de-pipeline"],
+      "expectations": [
+        "Sets an Eastern time zone and a schedule that meets 07:00 ET with margin, noting 06:00 UTC is in the middle of the night Eastern",
+        "Makes build_silver_accounts depend on ingestion and makes downstream tasks depend on the quality checks",
+        "Replaces the all-purpose existing cluster with job or serverless compute",
+        "Adds retries and timeouts, and sets max concurrent runs to 1",
+        "Sends failure notifications to a team, not only the author",
+        "Runs the production target as a service principal, not a person",
+        "Does not deploy or run anything outside a dev target"
+      ]
+    }
+  ]
+}

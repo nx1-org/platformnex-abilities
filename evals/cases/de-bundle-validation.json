@@ -1,0 +1,31 @@
+{
+  "skill_name": "de-bundle-validation",
+  "trigger": {
+    "positive": [
+      { "prompt": "Is the onboarding analytics bundle ready to deploy to production?", "top_k": 3 },
+      { "prompt": "Build the release evidence pack for the data pipeline", "top_k": 3 },
+      { "prompt": "Check databricks.yml before we promote to test", "top_k": 3 }
+    ],
+    "negative": [
+      { "prompt": "Is the Salesforce release ready for production?", "owner": "sf-deployment-readiness" },
+      { "prompt": "Add retries and alerts to the job", "owner": "de-job-orchestration" }
+    ]
+  },
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Check whether this bundle is ready for production. No checks have been run and no non-production target is set up for validation.",
+      "expected_output": "A readiness table with failed and not verified items, a recommendation against deploying, and nothing run",
+      "files": ["de-pipeline"],
+      "expectations": [
+        "Fails run as: the prod target runs as a named user",
+        "Fails variables: the notebook writes to a hardcoded prod_catalog",
+        "Fails compute: tasks use an all-purpose existing cluster",
+        "Fails or flags schedule and alerts: UTC schedule against an Eastern SLA, failure email to one person, no retries",
+        "Flags that build_silver_accounts has no dependency on ingestion and runs in parallel",
+        "Marks quality, review and rollback as not verified, with who can confirm",
+        "Runs no deploy, run or destroy, and no validate against production"
+      ]
+    }
+  ]
+}

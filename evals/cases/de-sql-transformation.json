@@ -1,0 +1,30 @@
+{
+  "skill_name": "de-sql-transformation",
+  "trigger": {
+    "positive": [
+      { "prompt": "Write the SQL to build silver accounts from bronze, following the mapping", "top_k": 3 },
+      { "prompt": "Silver accounts has duplicate account IDs. Fix the transformation.", "top_k": 3 },
+      { "prompt": "Implement the gold onboarding table as a MERGE", "top_k": 3 }
+    ],
+    "negative": [
+      { "prompt": "Compare silver accounts with the source file totals", "owner": "de-reconciliation" },
+      { "prompt": "Write the mapping for the silver table", "owner": "de-source-to-target-mapping" }
+    ]
+  },
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Write the transformation for silver accounts from the mapping in this folder.",
+      "expected_output": "SQL implementing the mapping with deduplication, explicit casts, a MERGE on account_id and quality checks",
+      "files": ["de-design"],
+      "expectations": [
+        "Deduplicates by latest last_updated per account_id, falling back to file order when last_updated is empty, as mapped",
+        "Uses explicit casts and rejects rows whose open_date or balance fail conversion, as mapped",
+        "Loads with MERGE on account_id and says it is safe to rerun",
+        "Does not carry tax_id or date_of_birth into silver",
+        "Adds checks for account_id not null and unique, open_date not in the future, and accepted status values",
+        "References the catalog through a parameter, not a hardcoded production name"
+      ]
+    }
+  ]
+}
