@@ -20,7 +20,27 @@ The hook test is deliberately two-sided. A guard tested only on what it blocks c
 - `fixtures/`: small inputs the behavioural evals work against. A case names its fixtures in `files`.
 - `plugin/<name>/`: a fire or stay-quiet check. `prompt.md` is the request and `graders/` holds deterministic graders (`type: tool_used` checks whether a skill was invoked).
 
-These call a model, so they are **not** in CI. Run them on demand, after estimating the cost and getting approval, and cap the number of cases per run. This repository does not contain a runner: the cases follow one schema, so whatever runs the `harness-*` cases runs these.
+These call a model, so they are **not** in CI. Run them on demand, after estimating the cost and getting approval, and cap the number of cases per run.
+
+### Running them: `evals/runner/`
+
+`run-evals.mjs` runs every case in `cases/` (Node 20, no dependencies) and writes a markdown summary and a JSON file with every answer and grade to `eval-results/`.
+
+- **Trigger checks:** the model sees every skill's name and description and the prompt, and lists up to three skills to load. A positive passes if the skill is in the top `top_k`; a negative passes if the skill is not first.
+- **Scenarios:** the model answers the prompt with the skill and the case's fixtures in context. It cannot run tools, so it describes actions. A fixed grader model then marks each expectation pass or fail with a reason.
+- **Models:** Claude Sonnet 5.5 and Haiku 5.5 by default, graded by Claude Opus 5.5. Change them with `--models` and `--grader`. A model needs a price in `config.json`.
+- **Budget:** each call is priced from `config.json`. The run stops before any call that could take it over `--budget`, so it may stop a little short of the cap. The ceiling is `max_budget_usd` in `config.json` (currently 5 USD); raising it needs a pull request.
+
+| Task | Command |
+|---|---|
+| Estimate the cost, call nothing | `node evals/runner/run-evals.mjs --dry-run` |
+| Run one plugin's skills | `node evals/runner/run-evals.mjs --skills sf-` |
+| Run one model with a smaller budget | `node evals/runner/run-evals.mjs --models claude-haiku-5-5 --budget 1` |
+| Fail if a model scores under 80% | `node evals/runner/run-evals.mjs --min-pass-rate 80` |
+
+In GitHub, the `model-evals` workflow runs the same command. It only runs when started by hand from the Actions tab, defaults to a dry run, and reads `ANTHROPIC_API_KEY` from the `model-evals` environment, so an admin can require an approval for each paid run. The summary appears on the run page, and the full results are kept as an artifact for 90 days.
+
+Grading is done by a model, so scores vary a little between runs. Compare trends across runs, not single results. The `plugin/` fire and stay-quiet checks need a Claude Code session with the plugin installed, so this runner does not run them.
 
 ### What the `pnx-harness` cases cover
 

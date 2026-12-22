@@ -1,0 +1,75 @@
+name: model-evals
+# Runs the model-based eval cases against Claude models. This costs money, so it only runs when
+# someone starts it from the Actions tab. The budget ceiling is in evals/runner/config.json.
+on:
+  workflow_dispatch:
+    inputs:
+      skills:
+        description: "Skills to run: names or prefixes, comma separated (for example sf-,de-). Empty runs all."
+        required: false
+        default: ""
+      models:
+        description: "Models to test, comma separated"
+        required: false
+        default: "claude-sonnet-5-5,claude-haiku-5-5"
+      grader:
+        description: "Model that grades the answers"
+        required: false
+        default: "claude-opus-5-5"
+      budget_usd:
+        description: "Most this run may spend, in USD (ceiling 5)"
+        required: false
+        default: "5"
+      min_pass_rate:
+        description: "Fail the run if any model scores below this percentage. Empty to only report."
+        required: false
+        default: ""
+      dry_run:
+        description: "Only estimate the cost; call no models"
+        type: boolean
+        required: false
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: model-evals
+  cancel-in-progress: false
+
+jobs:
+  evals:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    # The API key lives in this environment. An admin can add required reviewers to it,
+    # so each paid run also needs an approval.
+    environment: model-evals
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Run evals
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          IN_SKILLS: ${{ inputs.skills }}
+          IN_MODELS: ${{ inputs.models }}
+          IN_GRADER: ${{ inputs.grader }}
+          IN_BUDGET: ${{ inputs.budget_usd }}
+          IN_MIN_PASS: ${{ inputs.min_pass_rate }}
+          IN_DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          opts=(--models "$IN_MODELS" --grader "$IN_GRADER" --budget "$IN_BUDGET")
+          if [ -n "$IN_SKILLS" ]; then opts+=(--skills "$IN_SKILLS"); fi
+          if [ -n "$IN_MIN_PASS" ]; then opts+=(--min-pass-rate "$IN_MIN_PASS"); fi
+          if [ "$IN_DRY_RUN" = "true" ]; then opts+=(--dry-run); fi
+          node evals/runner/run-evals.mjs "${opts[@]}"
+      - name: Keep the report
+        if: always() && inputs.dry_run == false
+        uses: actions/upload-artifact@v4
+        with:
+          name: model-eval-results
+          path: eval-results/
+          if-no-files-found: ignore
+          retention-days: 90

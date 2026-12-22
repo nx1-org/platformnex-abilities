@@ -11,6 +11,7 @@ The organisation's Claude Code plugin marketplace, plus the engineering kit in `
 | Start-up notice test | `bash plugins/pnx-harness/scripts/test-session-info.sh` |
 | PRD gate test | `bash engineering-harness/scripts/test-check-gates.sh` |
 | Validate one bundle | `node scripts/validate-abilities.mjs --bundle harness-ship` |
+| Estimate model-eval cost (calls nothing) | `node evals/runner/run-evals.mjs --dry-run` |
 
 Run all three before opening a pull request. CI runs them on Node 20. The model-based cases in `evals/` call a model and cost money: do not run them unless asked, and ask about the cost first. Every `pnx-harness` skill needs a `evals/cases/<skill>.json`; the validator fails without one.
 
