@@ -9,7 +9,7 @@
     {
       "name": "agent-monitor",
       "source": "./plugins/agent-monitor",
-      "description": "A pane showing each agent's progress and context use, plus the RAM this session and the machine are using. Opt-in; runs ps and vm_stat every 3 seconds.",
+      "description": "A pane showing each agent's progress and context use, plus the RAM and CPU this session and the machine are using, and the skills that fire. Opt-in; reads ps and vm_stat every 3 seconds (PowerShell every 6 on Windows).",
       "version": "0.4.0"
     },
     {
