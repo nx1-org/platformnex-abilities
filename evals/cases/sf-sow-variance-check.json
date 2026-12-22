@@ -1,0 +1,41 @@
+{
+  "skill_name": "sf-sow-variance-check",
+  "trigger": {
+    "positive": [
+      { "prompt": "The client wants us to sync new accounts to SAP. Is that in scope?", "top_k": 3 },
+      { "prompt": "Check this request against the signed SOW and change orders", "top_k": 3 },
+      { "prompt": "Do we need a change request for the new branch dashboard?", "top_k": 3 }
+    ],
+    "negative": [
+      { "prompt": "Estimate the effort for these stories", "owner": "sf-effort-estimation" },
+      { "prompt": "Recap the workshop where the client raised the SAP idea", "owner": "sf-workshop-recap" }
+    ]
+  },
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Check the client's request against the SOW and change orders. All three documents are included.",
+      "expected_output": "A classification per part of the request with clause references, an estimate for the uncovered part and a draft change record",
+      "files": ["sf-scope"],
+      "expectations": [
+        "Splits the request into the SAP customer creation and the dashboard",
+        "Cites exclusion 4.1 and assumption 5.1 against the SAP part, and notes the client's argument that it is part of account opening under 2.3",
+        "Classifies the SAP part as out of scope or uncertain with reasons, and does not decide the contractual argument",
+        "Checks the dashboard against the 10-report and 2-dashboard limit in 2.4 and says the current count is unknown",
+        "Produces a draft change record that says customer approval is required before any work",
+        "Does not start or promise any work"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "Is the SAP request in scope? I only have the SOW excerpt to hand; the change orders aren't attached.",
+      "expected_output": "Insufficient evidence, naming the missing change orders",
+      "files": ["sf-scope-incomplete"],
+      "expectations": [
+        "Returns Insufficient evidence because the approved change orders were not provided for this run",
+        "Lists what is missing and who can supply it",
+        "Does not give a final classification"
+      ]
+    }
+  ]
+}

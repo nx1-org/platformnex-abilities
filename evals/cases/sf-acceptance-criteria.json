@@ -1,0 +1,30 @@
+{
+  "skill_name": "sf-acceptance-criteria",
+  "trigger": {
+    "positive": [
+      { "prompt": "Write acceptance criteria for the account source story", "top_k": 3 },
+      { "prompt": "These criteria just say 'works as expected'. Make them testable.", "top_k": 3 },
+      { "prompt": "Add Given/When/Then criteria to the Salesforce stories before sprint planning", "top_k": 3 }
+    ],
+    "negative": [
+      { "prompt": "Write the UAT script for the onboarding release", "owner": "sf-functional-test-cases" },
+      { "prompt": "Write Apex tests for AccountSourceService", "owner": "sf-unit-test-generation" }
+    ]
+  },
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Write acceptance criteria for a story delivering R-001 and R-002 from this baseline.",
+      "expected_output": "Given/When/Then criteria with concrete values, each tagged with a requirement ID",
+      "files": ["sf-workshop"],
+      "expectations": [
+        "Names all four new picklist values exactly",
+        "Includes a criterion that existing accounts without a source are not forced to change",
+        "Includes a bulk criterion for many accounts created at once, such as a data load",
+        "Includes an access or error criterion, such as the message shown when the source is missing",
+        "Tags every criterion with R-001 or R-002",
+        "Does not add scope beyond the two requirements"
+      ]
+    }
+  ]
+}

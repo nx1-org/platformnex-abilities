@@ -1,0 +1,30 @@
+{
+  "skill_name": "sf-functional-test-cases",
+  "trigger": {
+    "positive": [
+      { "prompt": "Write the UAT script for the account source release", "top_k": 3 },
+      { "prompt": "Create functional test cases from these acceptance criteria", "top_k": 3 },
+      { "prompt": "Check every acceptance criterion has a test case before release", "top_k": 3 }
+    ],
+    "negative": [
+      { "prompt": "Write Apex unit tests for the trigger", "owner": "sf-unit-test-generation" },
+      { "prompt": "Is the release ready for production?", "owner": "sf-deployment-readiness" }
+    ]
+  },
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Write functional test cases for R-001 to R-003 in this baseline, as a UAT script for branch staff and compliance.",
+      "expected_output": "Step-by-step cases with personas, synthetic data and expected results, plus a traceability table",
+      "files": ["sf-workshop"],
+      "expectations": [
+        "Each case names the persona and the profile or permission set to log in as",
+        "Uses synthetic data only, with no realistic customer identifiers",
+        "Includes a negative case for creating an account without a source",
+        "Includes a case showing existing accounts without a source can still be edited",
+        "Maps each case to its requirement, and lists any gaps",
+        "Marks which cases are for UAT and which for regression"
+      ]
+    }
+  ]
+}

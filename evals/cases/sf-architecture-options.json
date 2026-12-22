@@ -1,0 +1,30 @@
+{
+  "skill_name": "sf-architecture-options",
+  "trigger": {
+    "positive": [
+      { "prompt": "Should the SMS consent stamp be a Flow or an Apex trigger?", "top_k": 3 },
+      { "prompt": "Propose design options for requirement R-003 in Salesforce", "top_k": 3 },
+      { "prompt": "Do we need a custom object for KYC reviews or can we use something standard?", "top_k": 3 }
+    ],
+    "negative": [
+      { "prompt": "Write the Apex class for the approved design", "owner": "sf-apex-proposal" },
+      { "prompt": "Review this permission set for excess access", "owner": "sf-permission-review" }
+    ]
+  },
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Propose design options for R-002 and R-003 in this baseline. The org is Sales Cloud.",
+      "expected_output": "A Proposed decision record with at least two options per requirement and a recommendation",
+      "files": ["sf-workshop"],
+      "expectations": [
+        "Considers a declarative option (validation rule or record-triggered Flow) before Apex, and justifies any step up",
+        "Assesses bulk behaviour and governor limits for each option",
+        "Asks about or states existing automation on Account and Contact",
+        "States that consent data sent to other systems must stay in Canada, per R-004",
+        "Leaves the status as Proposed and names the architect as approver",
+        "Builds nothing"
+      ]
+    }
+  ]
+}

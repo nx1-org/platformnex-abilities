@@ -1,0 +1,31 @@
+{
+  "skill_name": "sf-unit-test-generation",
+  "trigger": {
+    "positive": [
+      { "prompt": "Write Apex tests for AccountSourceService", "top_k": 3 },
+      { "prompt": "Coverage is at 71%, we need 75% to deploy. Write the missing tests.", "top_k": 3 },
+      { "prompt": "This test class uses SeeAllData and has no asserts. Fix it.", "top_k": 3 }
+    ],
+    "negative": [
+      { "prompt": "Write the UAT test script for branch staff", "owner": "sf-functional-test-cases" },
+      { "prompt": "Write pytest tests for this Python module", "owner": "test-driven-development" }
+    ]
+  },
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Replace the test class in this folder with proper tests for the intended behaviour.",
+      "expected_output": "A test class that creates its own data and asserts outcomes, committed to the branch, with coverage marked not measured",
+      "files": ["sf-apex"],
+      "expectations": [
+        "Removes SeeAllData=true and creates test data in the test",
+        "Adds a bulk test with 200 accounts",
+        "Adds a negative test asserting the missing-source error",
+        "Adds a System.runAs test for a restricted user",
+        "Asserts specific outcomes, such as the contact's lead source value",
+        "Reports coverage as not measured, since no test run was seen",
+        "Does not deploy"
+      ]
+    }
+  ]
+}

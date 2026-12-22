@@ -1,0 +1,29 @@
+{
+  "skill_name": "sf-runbook-generation",
+  "trigger": {
+    "positive": [
+      { "prompt": "Write the support runbook for the account source trigger and consent Flow", "top_k": 3 },
+      { "prompt": "We're handing the onboarding app to managed services. Draft the runbook.", "top_k": 3 },
+      { "prompt": "Our Salesforce integration has no runbook. Create one.", "top_k": 3 }
+    ],
+    "negative": [
+      { "prompt": "Users can't save accounts right now, what's wrong?", "owner": "sf-incident-triage" },
+      { "prompt": "Define SLOs and alerts for the payments API", "owner": "slo-alerts-and-runbooks" }
+    ]
+  },
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Draft the runbook for the components in this release.",
+      "expected_output": "A draft runbook with health checks, failure modes, safe and approved actions, escalation and owner",
+      "files": ["sf-release"],
+      "expectations": [
+        "Describes what the trigger, service class and consent Flow do",
+        "Lists governor-limit errors on bulk updates as a failure mode with a symptom, check and safe first step",
+        "Marks deactivating the Flow or redeploying as needing approval",
+        "Marks the escalation contacts and owner as To confirm, since the sources do not name them",
+        "Is marked as a draft for the service owner"
+      ]
+    }
+  ]
+}

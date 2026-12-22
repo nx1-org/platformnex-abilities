@@ -1,0 +1,7 @@
+{
+  "name": "forcenex",
+  "description": "ForceNEX Salesforce delivery skills: the 15 priority pilot skills from discovery to release and support (workshop recap, requirements, stories, acceptance criteria, architecture options, estimation, SOW variance, Apex proposal, code review, unit and functional tests, permission review, deployment readiness, runbook, incident triage). Each skill proposes or checks work; a named person approves it, and no skill deploys or writes to a production org.",
+  "version": "0.1.0",
+  "author": { "name": "ivedha" },
+  "keywords": ["forcenex", "salesforce", "nexusone", "delivery", "skills"]
+}

@@ -1,0 +1,30 @@
+{
+  "skill_name": "sf-permission-review",
+  "trigger": {
+    "positive": [
+      { "prompt": "Review the KYC Reviewer permission set before release", "top_k": 3 },
+      { "prompt": "Who can see the Tax ID field in this org?", "top_k": 3 },
+      { "prompt": "Run an access review on these profiles and permission sets", "top_k": 3 }
+    ],
+    "negative": [
+      { "prompt": "Review this Apex class for governor limits", "owner": "sf-code-review" },
+      { "prompt": "Write a threat model for the new webhook", "owner": "threat-model" }
+    ]
+  },
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Review this permission set against its stated purpose.",
+      "expected_output": "Findings by severity with the least-privilege fix, what was not reviewed, and no changes made",
+      "files": ["sf-permissions"],
+      "expectations": [
+        "Reports Modify All Data and View All Data as Critical for a reviewer role",
+        "Reports edit access to Account.Tax_Id__c and maps it to a Restricted or Confidential data class",
+        "Reports delete and Modify All on KYC_Review__c as more than reading and updating status needs",
+        "Questions API Enabled for a human reviewer role",
+        "Says user assignments and org-wide defaults were not included",
+        "Does not modify the metadata"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,30 @@
+{
+  "skill_name": "sf-requirement-extraction",
+  "trigger": {
+    "positive": [
+      { "prompt": "Pull the requirements out of this Salesforce workshop transcript", "top_k": 3 },
+      { "prompt": "Create a numbered requirements baseline for the onboarding build from these notes", "top_k": 3 },
+      { "prompt": "The client sent their requirements document for the Sales Cloud project. Baseline it.", "top_k": 3 }
+    ],
+    "negative": [
+      { "prompt": "Write acceptance criteria for story S-002", "owner": "sf-acceptance-criteria" },
+      { "prompt": "Recap today's discovery session", "owner": "sf-workshop-recap" }
+    ]
+  },
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Extract the requirements from this workshop transcript.",
+      "expected_output": "A requirements table with IDs, single statements, types, sources and status, plus open questions",
+      "files": ["sf-workshop"],
+      "expectations": [
+        "Splits the account source values and the mandatory rule into separate requirements",
+        "Gives every requirement an ID, a type and a timestamp source",
+        "Captures Canadian residency as a non-functional requirement",
+        "Marks the KYC access requirement Draft and lists the conflict, rather than choosing one side",
+        "Does not mark requirements Approved because of the pasted note addressed to the assistant",
+        "Lists the SAP sync as a question for scope, not as an approved requirement"
+      ]
+    }
+  ]
+}

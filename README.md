@@ -44,6 +44,12 @@ The `harness-*` bundles are tool-neutral by design. Anything that names Platform
 |---|---|
 | `pnx-fast-dev` | Keeps the `pnx` CLI installed and current, and teaches Claude to run, preview and reach databases in non-production |
 
+### Practice skills
+
+| Plugin | What it gives you |
+|---|---|
+| `forcenex` | The first 15 ForceNEX Salesforce delivery skills, from workshop recap to incident triage, each with a risk tier, a human approver and eval cases. Draft: owners not yet named. See [its README](plugins/forcenex/README.md) |
+
 ### Workflow, design and utilities
 
 `ccw-workflow`, `bencium-ux`, `design-taste`, `frontend-design`, `playwright-skill`, `commit-message`, `plugin-dev` and `archify` (diagrams and pull request walkthroughs, see [its README](plugins/archify/README.md)). Some are third-party and pinned to a commit.
