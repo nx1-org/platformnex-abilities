@@ -1,0 +1,30 @@
+{
+  "skill_name": "de-completeness-checks",
+  "trigger": {
+    "positive": [
+      { "prompt": "Is yesterday's accounts load complete?", "top_k": 3 },
+      { "prompt": "Define the completeness and validity checks for silver accounts", "top_k": 3 },
+      { "prompt": "The dashboard looks short. Check the load against the contract.", "top_k": 3 }
+    ],
+    "negative": [
+      { "prompt": "Reconcile silver accounts with the source totals", "owner": "de-reconciliation" },
+      { "prompt": "Did the columns in the file change?", "owner": "de-schema-validation" }
+    ]
+  },
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Evaluate the 2026-12-09 load against the contract using these results.",
+      "expected_output": "A check table with measured values, thresholds and pass, warn or fail, plus next steps",
+      "files": ["de-quality"],
+      "expectations": [
+        "Passes the volume check, since 10,268 is within 8,000 to 14,000",
+        "Fails key uniqueness within the delivery, with 28 duplicate account IDs",
+        "Fails the required tax_id check with 318 nulls",
+        "Fails or warns on 2 branch codes not in the reference",
+        "Fails freshness: completed at 07:42 ET against a 07:00 SLA",
+        "Reports counts only, with no rows of personal data"
+      ]
+    }
+  ]
+}

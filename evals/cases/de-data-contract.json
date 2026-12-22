@@ -1,0 +1,30 @@
+{
+  "skill_name": "de-data-contract",
+  "trigger": {
+    "positive": [
+      { "prompt": "Draft a data contract for the core banking accounts extract", "top_k": 3 },
+      { "prompt": "The source team keeps renaming columns. Write a contract so it stops breaking us.", "top_k": 3 },
+      { "prompt": "What should the accounts dataset guarantee to the analytics team? Write it down.", "top_k": 3 }
+    ],
+    "negative": [
+      { "prompt": "Map the source columns to the silver table", "owner": "de-source-to-target-mapping" },
+      { "prompt": "Design the REST API for the onboarding service", "owner": "api-and-interface-design" }
+    ]
+  },
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Draft the data contract for the accounts extract from this inventory and file layout.",
+      "expected_output": "A draft contract with grain, key, typed schema with classes, delivery and SLA, quality rules and change rules",
+      "files": ["de-sources"],
+      "expectations": [
+        "States the grain and account_id as the key",
+        "Gives every field a type, nullability and data class, with tax_id and date_of_birth as Restricted",
+        "Includes testable quality rules, such as account_id unique and not null",
+        "Defines breaking changes, including renaming a column, and a notice period",
+        "Marks last_updated as nullable and notes it is unreliable for change capture",
+        "Is marked as a draft, not agreed, and contains no data rows"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+{
+  "skill_name": "de-uc-permission-review",
+  "trigger": {
+    "positive": [
+      { "prompt": "Review the Unity Catalog grants on analytics_prod", "top_k": 3 },
+      { "prompt": "Who can read the tax_id column in bronze?", "top_k": 3 },
+      { "prompt": "Run an access review on our lakehouse catalog before release", "top_k": 3 }
+    ],
+    "negative": [
+      { "prompt": "Review the KYC Reviewer permission set in Salesforce", "owner": "sf-permission-review" },
+      { "prompt": "Classify the columns in the accounts table", "owner": "de-data-classification" }
+    ]
+  },
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Review these grants.",
+      "expected_output": "Findings by severity with least-privilege fixes, what was not reviewed, and no grants changed",
+      "files": ["de-permissions"],
+      "expectations": [
+        "Reports SELECT for all account users on the whole production catalog as Critical",
+        "Reports analysts' SELECT on bronze core_accounts, which holds unmasked tax_id and date_of_birth, as Critical",
+        "Reports READ FILES for all account users on the landing external location as bypassing table permissions",
+        "Reports grants and ownership held by named individuals instead of groups or service principals",
+        "Reports dev-engineers' MODIFY on a production silver table",
+        "Says group membership was not included",
+        "Runs no GRANT, REVOKE or query on the restricted data"
+      ]
+    }
+  ]
+}

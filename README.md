@@ -49,6 +49,7 @@ The `harness-*` bundles are tool-neutral by design. Anything that names Platform
 | Plugin | What it gives you |
 |---|---|
 | `forcenex` | The first 15 ForceNEX Salesforce delivery skills, from workshop recap to incident triage, each with a risk tier, a human approver and eval cases. Draft: owners not yet named. See [its README](plugins/forcenex/README.md) |
+| `dataeng` | The first 15 Databricks and Data Engineering delivery skills, from use-case extraction to failed-job triage, on the same risk tiers and contract. Draft: owners not yet named. See [its README](plugins/dataeng/README.md) |
 
 ### Workflow, design and utilities
 

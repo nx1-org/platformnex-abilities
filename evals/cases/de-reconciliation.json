@@ -1,0 +1,30 @@
+{
+  "skill_name": "de-reconciliation",
+  "trigger": {
+    "positive": [
+      { "prompt": "Reconcile silver accounts against the 2026-12-09 source delivery", "top_k": 3 },
+      { "prompt": "The dashboard shows fewer accounts than core banking. Where's the difference?", "top_k": 3 },
+      { "prompt": "Prove the migration moved all the accounts for UAT", "top_k": 3 }
+    ],
+    "negative": [
+      { "prompt": "Check null rates and freshness on the load", "owner": "de-completeness-checks" },
+      { "prompt": "Fix the duplicates in the silver SQL", "owner": "de-sql-transformation" }
+    ]
+  },
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Reconcile the target with the source using these aggregates.",
+      "expected_output": "A reconciliation table with explained differences and their arithmetic, and the unexplained difference narrowed down",
+      "files": ["de-quality"],
+      "expectations": [
+        "Explains 28 rows as duplicates removed (10,268 rows, 10,240 distinct keys)",
+        "Explains 7 rows as rejected by the future open_date rule",
+        "Shows the arithmetic: 10,240 minus 7 is 10,233, leaving 21 unexplained against 10,212",
+        "Narrows the 21 to branch BR-017 and links them to the late file as a lead, not proof",
+        "Reports the balance difference and says it cannot be fully explained from these aggregates",
+        "Includes no personal data"
+      ]
+    }
+  ]
+}

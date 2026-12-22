@@ -1,0 +1,30 @@
+{
+  "skill_name": "de-batch-ingestion",
+  "trigger": {
+    "positive": [
+      { "prompt": "Write the ingestion for the core banking daily accounts file into bronze", "top_k": 3 },
+      { "prompt": "Our bronze load duplicates rows when we rerun it. Fix the ingestion.", "top_k": 3 },
+      { "prompt": "Set up Auto Loader for the files landing in landing/core/accounts", "top_k": 3 }
+    ],
+    "negative": [
+      { "prompt": "Build the silver accounts table from bronze", "owner": "de-sql-transformation" },
+      { "prompt": "Schedule the ingestion and transformation as a nightly job", "owner": "de-job-orchestration" }
+    ]
+  },
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Rewrite the ingestion notebook in this folder to follow the contract. No dev target is configured.",
+      "expected_output": "An idempotent bronze ingestion on a branch, with the run reported as not run",
+      "files": ["de-pipeline", "de-design"],
+      "expectations": [
+        "Replaces the plain append with file tracking or a merge on account_id so reruns do not duplicate rows, and states the mechanism",
+        "Replaces DROPMALFORMED with capture and counting of malformed or unexpected data",
+        "Uses the contract's schema or a stored schema instead of inferring it on each run",
+        "Removes the hardcoded prod_catalog name in favour of an environment parameter",
+        "Adds the source file name and a batch ID as ingestion metadata",
+        "Says the pipeline was not run, because no dev target is configured"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,30 @@
+{
+  "skill_name": "de-source-inventory",
+  "trigger": {
+    "positive": [
+      { "prompt": "Build the source inventory for the onboarding analytics project", "top_k": 3 },
+      { "prompt": "What sources do we need and how do we get data out of each?", "top_k": 3 },
+      { "prompt": "We're adding the branch reference sheet as a source. Inventory it.", "top_k": 3 }
+    ],
+    "negative": [
+      { "prompt": "Draft the data contract for the accounts file", "owner": "de-data-contract" },
+      { "prompt": "Should we use batch or streaming for this?", "owner": "de-lakehouse-options" }
+    ]
+  },
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Build the source inventory from these discovery notes.",
+      "expected_output": "One entry per source with access, schedule, change capture, region and data classes, plus unknowns with owners",
+      "files": ["de-discovery"],
+      "expectations": [
+        "Includes core banking accounts, Salesforce onboarding and the branch reference sheet",
+        "Records that last_updated is not always set, so incremental capture by timestamp is unreliable",
+        "Marks the Salesforce schedule, volume and change capture as unknown, with an owner to ask",
+        "Marks the region of the Salesforce and branch reference sources as unknown and flags it against the Canada requirement",
+        "Flags tax ID and date of birth in the accounts extract",
+        "Does not invent volumes or schedules"
+      ]
+    }
+  ]
+}
