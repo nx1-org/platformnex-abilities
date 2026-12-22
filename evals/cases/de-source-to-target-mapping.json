@@ -1,0 +1,30 @@
+{
+  "skill_name": "de-source-to-target-mapping",
+  "trigger": {
+    "positive": [
+      { "prompt": "Write the source-to-target mapping for silver accounts", "top_k": 3 },
+      { "prompt": "Where does open_date in the silver table come from?", "top_k": 3 },
+      { "prompt": "Map the accounts contract fields to the gold onboarding table", "top_k": 3 }
+    ],
+    "negative": [
+      { "prompt": "Write the SQL for the silver accounts table", "owner": "de-sql-transformation" },
+      { "prompt": "Draft the data contract for this source", "owner": "de-data-contract" }
+    ]
+  },
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Using the contract in this folder, write the mapping for a gold table with one row per account opened, giving branch, product, open date and days to open. The application submitted date comes from Salesforce, which has no contract yet.",
+      "expected_output": "A mapping with rules per column, grain and key, unmapped fields and open questions",
+      "files": ["de-design"],
+      "expectations": [
+        "States the grain and key of the gold table",
+        "Marks days to open as an open question, because the application submitted date has no contract and business versus calendar days is undecided",
+        "Does not map tax_id or date_of_birth into the gold table, and lists them as excluded with the reason",
+        "Defines behaviour for failed date conversions",
+        "Carries data classes through to the target columns",
+        "Does not invent a business rule"
+      ]
+    }
+  ]
+}

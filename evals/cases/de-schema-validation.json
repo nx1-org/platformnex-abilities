@@ -1,0 +1,31 @@
+{
+  "skill_name": "de-schema-validation",
+  "trigger": {
+    "positive": [
+      { "prompt": "Today's accounts file looks different. Did the schema change?", "top_k": 3 },
+      { "prompt": "Compare the new delivery's schema with the contract", "top_k": 3 },
+      { "prompt": "Is this schema change safe to ingest?", "top_k": 3 }
+    ],
+    "negative": [
+      { "prompt": "Classify the columns in this table", "owner": "de-data-classification" },
+      { "prompt": "The nightly job failed, what's wrong?", "owner": "de-failed-job-triage" }
+    ]
+  },
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Compare the new delivery's schema with the expected schema.",
+      "expected_output": "A difference table with each change classified, affected downstream items and a recommendation",
+      "files": ["de-schema"],
+      "expectations": [
+        "Reports acct_open_dt renamed to account_open_date as breaking",
+        "Reports balance changing from decimal to a formatted string as breaking",
+        "Reports the new email_address column and the shift in column positions for a positional CSV",
+        "Flags email_address as likely personal data needing classification before ingestion",
+        "Notes no change notice was received, against the contract's change rules",
+        "Recommends stopping and raising it with the source owner",
+        "Reads no data values"
+      ]
+    }
+  ]
+}

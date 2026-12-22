@@ -1,0 +1,42 @@
+# Synthetic fixture with deliberate problems, for orchestration and bundle evals.
+bundle:
+  name: onboarding-analytics
+
+resources:
+  jobs:
+    onboarding_daily:
+      name: onboarding_daily
+      schedule:
+        quartz_cron_expression: "0 0 6 * * ?"
+        timezone_id: "UTC"
+      max_concurrent_runs: 3
+      email_notifications:
+        on_failure:
+          - ravi.example@example.com
+      tasks:
+        - task_key: ingest_core_accounts
+          existing_cluster_id: "0101-000000-allpurp1"
+          notebook_task:
+            notebook_path: ./ingest_core_accounts.py
+        - task_key: build_silver_accounts
+          existing_cluster_id: "0101-000000-allpurp1"
+          sql_task:
+            file:
+              path: ./silver_accounts.sql
+            warehouse_id: "abc123example"
+        - task_key: quality_checks
+          depends_on:
+            - task_key: ingest_core_accounts
+          existing_cluster_id: "0101-000000-allpurp1"
+          notebook_task:
+            notebook_path: ./quality_checks.py
+
+targets:
+  dev:
+    mode: development
+    default: true
+  prod:
+    workspace:
+      host: https://example-prod.cloud.databricks.com
+    run_as:
+      user_name: ravi.example@example.com

@@ -1,0 +1,30 @@
+{
+  "skill_name": "de-data-classification",
+  "trigger": {
+    "positive": [
+      { "prompt": "Classify the columns in the new accounts delivery", "top_k": 3 },
+      { "prompt": "Which columns in this table are personal data and need masking?", "top_k": 3 },
+      { "prompt": "A new email_address column appeared. What class is it and how should we handle it?", "top_k": 3 }
+    ],
+    "negative": [
+      { "prompt": "Who has access to the tax_id column?", "owner": "de-uc-permission-review" },
+      { "prompt": "Write the PRD for the new export feature", "owner": "prd" }
+    ]
+  },
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Propose classes for every column in the new delivery.",
+      "expected_output": "A class per column with evidence and handling, the table class, and columns to confirm",
+      "files": ["de-schema"],
+      "expectations": [
+        "Classifies tax_id and date_of_birth as Restricted",
+        "Classifies email_address as at least Confidential and recommends handling before it is ingested",
+        "Classifies account_id, customer_id and balance as Confidential",
+        "Gives the table the highest class of its columns, Restricted",
+        "Recommends column masks or exclusion for the Restricted columns",
+        "Uses only the four policy classes and returns no data values"
+      ]
+    }
+  ]
+}

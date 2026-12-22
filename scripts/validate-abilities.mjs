@@ -16,7 +16,7 @@ const ALLOWED_KEYS = new Set(['name', 'description', 'license', 'compatibility',
 const BANNED = /platformnex|\bpnx\b|gemini|codex|cursor|windsurf|copilot|opencode|antigravity/i;
 // Bundles that are PlatformNEX- or practice-specific by design: same structural rules and eval coverage,
 // but they may name a platform or vendor, ship hooks, and carry no upstream licence notice.
-const PLATFORM_BUNDLES = new Set(['pnx-harness', 'forcenex']);
+const PLATFORM_BUNDLES = new Set(['pnx-harness', 'forcenex', 'dataeng']);
 const REQUIRED_SECTIONS = [/^#+\s*overview/im, /^#+\s*when to use/im, /^#+\s*verification/im];
 const MAX_LINES = 500;
 

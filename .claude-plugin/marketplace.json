@@ -97,6 +97,12 @@
       "version": "0.1.0"
     },
     {
+      "name": "dataeng",
+      "source": "./plugins/dataeng",
+      "description": "Databricks and Data Engineering delivery skills: the 15 priority pilot skills for one source-to-curated-dataset workflow (use-case extraction, source inventory, data contracts, lakehouse options, source-to-target mapping, batch ingestion, SQL transformation, job orchestration, schema, completeness and reconciliation checks, Unity Catalog permission review, data classification, bundle validation, failed-job triage). Each skill proposes or checks work; a named person approves it, and no skill writes to production catalogs, jobs or permissions.",
+      "version": "0.1.0"
+    },
+    {
       "name": "harness-core",
       "source": "./plugins/harness-core",
       "description": "Harness core: the skill router, shared checklists (definition of done, security, testing, performance, accessibility, observability), reviewer/security/test/performance agents and lifecycle commands (spec, plan, build, test, review, ship).",

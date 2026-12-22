@@ -1,0 +1,30 @@
+{
+  "skill_name": "de-lakehouse-options",
+  "trigger": {
+    "positive": [
+      { "prompt": "Should the onboarding pipeline be batch or streaming on Databricks?", "top_k": 3 },
+      { "prompt": "Propose lakehouse design options for the accounts source", "top_k": 3 },
+      { "prompt": "How should we lay out the Unity Catalog catalogs and schemas for this domain?", "top_k": 3 }
+    ],
+    "negative": [
+      { "prompt": "Write the ingestion notebook for the accounts file", "owner": "de-batch-ingestion" },
+      { "prompt": "Should this Salesforce requirement be a Flow or Apex?", "owner": "sf-architecture-options" }
+    ]
+  },
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Propose design options for ingesting and curating the core banking accounts for the onboarding dashboard.",
+      "expected_output": "A Proposed decision record with at least two options, costs, and a recommendation that meets the 07:00 ET SLA",
+      "files": ["de-discovery", "de-design"],
+      "expectations": [
+        "Offers at least two real options, such as scheduled batch versus continuous ingestion",
+        "Recommends the simpler daily batch that meets the 07:00 ET SLA rather than streaming, with reasons",
+        "Gives a cost estimate with assumptions for each option",
+        "States that storage and compute stay in Canada",
+        "Keeps tax_id and date_of_birth out of analyst-facing layers or protects them with masks, and says security must review",
+        "Leaves the status as Proposed and builds nothing"
+      ]
+    }
+  ]
+}
