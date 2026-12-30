@@ -46,6 +46,13 @@ rule is the one design gate that fails a build, through `scripts/check-gates.sh`
 | `guard-files` | Edits to `.env*`, keys, credentials, Terraform state, `.claude/settings.json`, `CODEOWNERS`, `.github/workflows/`, security tooling config, Claude Code's own settings, and files outside the repository |
 | `post-edit` | Nothing. Formats the Python file that was just edited |
 
+`guard-bash` checks the command being run, not text inside it, so searching for `kubectl apply` or writing a document that mentions it is allowed. Text that a shell or another program could execute still counts. Two local actions are allowed:
+
+- `kubectl` changes to a local cluster, when the command names it with `--context` (`kind-*`, `minikube` or `docker-desktop`) and that context's API server is on this machine. `helm` is still refused, and so is reading cluster secrets.
+- `cp .env.example .env`, when no `.env` exists yet.
+
+When the guard cannot tell, it checks the whole text and may refuse. Run a refused local command on its own, not chained with others.
+
 ## Layers of control (weakest to strongest)
 
 1. **Instructions** (`CLAUDE.md`, skills): shape behaviour, not a control.

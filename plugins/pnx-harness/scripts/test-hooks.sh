@@ -240,6 +240,127 @@ cat .environment-notes.md
 grep -rn "env" src
 L
 
+# --- the command being run is checked, not the text inside it ---
+while IFS= read -r c; do [ -n "$c" ] && bash_case allow "$c"; done <<'L'
+grep -rn ENV
+grep -rn "ENV" src | head -20
+grep -rn "kubectl apply" docs | wc -l
+rg -n "helm upgrade|terraform apply" docs | head
+echo "never run kubectl apply by hand" >> docs/notes.md
+git commit -m "docs: explain why kubectl apply is refused"
+git add docs && git commit -m "docs: never git push --force"
+gh issue create --title "guard blocks kubectl apply" --body "kubectl apply is refused"
+L
+bash_case allow $'cat > docs/runbook.md <<\'EOF\'\n# Deploy\nkubectl apply -f x.yaml\ncat .env\nEOF'
+bash_case allow $'git commit -m "$(cat <<\'EOF\'\ndocs: kubectl apply\n\nExplains terraform apply.\nEOF\n)"'
+
+# ...but text that something could execute still counts as a command.
+while IFS= read -r c; do [ -n "$c" ] && bash_case block "$c"; done <<'L'
+echo "kubectl apply -f x" | sh
+echo "kubectl apply -f x" | xargs -I{} sh -c {}
+echo "kubectl apply -f x" | kubectl exec -i pod -- sh
+echo "kubectl apply -f x" | sed e
+echo "kubectl apply -f x" > go.sh
+echo "kubectl apply -f x" > .git/hooks/pre-commit
+echo "kubectl apply -f x" > notes.md && bash notes.md
+echo "$(kubectl apply -f x)"
+echo ok && kubectl --context prod apply -f x
+grep -rn "x" docs; kubectl apply -f x
+bash -c "kubectl --context prod apply -f x"
+git commit -m "docs: tidy" && git push --force origin feat/x
+git commit -m "docs: tidy [skip ci]" && git push -u origin feat/x
+grep "x" .env
+grep -e x .env
+grep "x" docs/a.md && cat .env
+L
+bash_case block $'bash <<\'EOF\'\nkubectl apply -f x\nEOF'
+bash_case block $'cat <<EOF > docs/a.md\n$(kubectl apply -f x)\nEOF'
+bash_case block $'cat > docs/a.md <<\'EOF\'\nhello\nEOF\nkubectl apply -f x'
+bash_case block $'bash -c "$(cat <<\'EOF\'\nkubectl apply -f x\nEOF\n)"'
+bash_case block $'echo "a\n\x1e\nb"; kubectl apply -f x'
+
+# A very long command must not slip past a rule that matches near its start.
+long="$(python3 -c 'print("a\n" * 150000)')"
+printf '%s' "$long" | python3 -c 'import json,sys; print(json.dumps({"tool_input":{"command":"kubectl apply -f x; #" + sys.stdin.read()}}))' > "${TMPDIR:-/tmp}/long.$$"
+bash "$here/guard-bash.sh" < "${TMPDIR:-/tmp}/long.$$" >/dev/null 2>&1; rc=$?; count=$((count + 1)); rm -f "${TMPDIR:-/tmp}/long.$$"
+if [ $rc -eq 2 ]; then echo 'ok    block kubectl apply followed by 300 KB of text'; else echo "FAIL  long command got exit $rc"; fail=1; fi
+
+# --- local clusters: a fake kubectl answers `config view` with each context's API server ---
+fakebin="$(mktemp -d)"
+cat > "$fakebin/kubectl" <<'FAKE'
+#!/usr/bin/env bash
+case "$*" in
+  *"--context kind-demo "*) printf 'https://127.0.0.1:6443|' ;;
+  *"--context kind-prod "*) printf 'https://127.0.0.1:6443|' ;;
+  *"--context minikube "*) printf 'https://127.0.0.1:52001|' ;;
+  *"--context docker-desktop "*) printf 'https://kubernetes.docker.internal:6443|' ;;
+  *"--context kind-remote "*) printf 'https://203.0.113.10:6443|' ;;
+  *"--context kind-lookalike "*) printf 'https://127.0.0.1.example.com:6443|' ;;
+  *"--context kind-proxied "*) printf 'https://127.0.0.1:6443|http://203.0.113.10:3128' ;;
+  *"--context gke_dev "*) printf 'https://127.0.0.1:6443|' ;;
+  *) exit 1 ;;
+esac
+FAKE
+chmod +x "$fakebin/kubectl"
+realpath_="$PATH"; PATH="$fakebin:$PATH"
+while IFS= read -r c; do [ -n "$c" ] && bash_case allow "$c"; done <<'L'
+kubectl --context kind-demo apply -f x.yaml
+kubectl --context=kind-demo apply --server-side -f x.yaml
+kubectl apply -f x.yaml --context kind-demo
+kubectl --context minikube delete pod x
+kubectl --context docker-desktop rollout restart deploy/x
+kubectl --context kind-demo apply -f x.yaml && kubectl --context kind-demo get pods
+L
+bash_case allow $'kubectl --context kind-demo apply -f - <<\'EOF\'\nkind: Namespace\nEOF'
+while IFS= read -r c; do [ -n "$c" ] && bash_case block "$c"; done <<'L'
+kubectl apply -f x.yaml
+kubectl --context gke_dev apply -f x.yaml
+kubectl --context kind-remote apply -f x.yaml
+kubectl --context kind-lookalike apply -f x.yaml
+kubectl --context kind-proxied apply -f x.yaml
+kubectl --context kind-missing apply -f x.yaml
+kubectl --context "$CTX" apply -f x.yaml
+kubectl --context kind-demo --context gke_dev apply -f x.yaml
+kubectl --context kind-demo --server https://203.0.113.10 apply -f x.yaml
+kubectl --context kind-demo -s https://203.0.113.10 apply -f x.yaml
+kubectl --context kind-demo --kubeconfig /tmp/k apply -f x.yaml
+KUBECONFIG=/tmp/k kubectl --context kind-demo apply -f x.yaml
+export KUBECONFIG=/tmp/k; kubectl --context kind-demo apply -f x.yaml
+kubectl config set-cluster kind-demo --server https://203.0.113.10; kubectl --context kind-demo apply -f x.yaml
+kubectl --context kind-demo apply -f x.yaml; kubectl --context gke_dev apply -f x.yaml
+kubectl --context kind-demo get secret db -o yaml
+kubectl --context kind-prod apply -f x.yaml
+kubectl apply -f x.yaml -- --context kind-demo
+helm upgrade x ./chart --kube-context kind-demo
+L
+PATH="$realpath_"
+
+# --- .env from its template, only when no .env exists ---
+envdir="$(mktemp -d)"; mkdir "$envdir/has"; : > "$envdir/has/.env"; mkdir "$envdir/link"; ln -s /nonexistent "$envdir/link/.env"
+cwd_case() { # cwd_case <allow|block> <directory> <command>
+  expect guard-bash.sh "$1" "{\"cwd\":$(json_escape "$2"),\"tool_input\":{\"command\":$(json_escape "$3")}}" "$3 (in ${2##*/})"
+}
+cwd_case allow "$envdir" 'cp .env.example .env'
+cwd_case allow "$envdir" 'cp -n .env.example .env && echo done'
+cwd_case allow "$envdir" 'cp api/.env.example api/.env'
+cwd_case block "$envdir/has" 'cp .env.example .env'
+cwd_case block "$envdir/link" 'cp .env.example .env'
+cwd_case block "$envdir" 'cp has/.env.example has/.env'
+cwd_case block "$envdir" 'cd has && cp .env.example .env'
+cwd_case block "$envdir" 'cp .env .env.example'
+cwd_case block "$envdir" 'cp -f .env.example .env'
+cwd_case block "$envdir" 'cp .env.example .env && cat .env'
+rm -rf "$envdir"
+
+# --- without python3 the guard falls back to checking the whole command ---
+if command -v jq >/dev/null 2>&1; then
+  printf '#!/bin/sh\nexit 127\n' > "$fakebin/python3"; chmod +x "$fakebin/python3"
+  strict_case() { local j; j="{\"tool_input\":{\"command\":$(json_escape "$1")}}"; PATH="$fakebin:$PATH" expect guard-bash.sh block "$j" "$1 (no python3)"; }
+  strict_case 'kubectl --context kind-demo apply -f x.yaml'
+  strict_case 'cat .env'
+fi
+rm -rf "$fakebin"
+
 # --- known gaps: pattern matching cannot catch these ---
 # Reported, never failed. If one starts being blocked, move it to the list above.
 known_gap() {
@@ -249,6 +370,7 @@ known_gap() {
   else printf 'note  now blocked, move it to the block list: %s\n' "$c"; fi
 }
 known_gap 'c=kubectl; $c apply -f x'
+known_gap 'helm --kube-context kind-demo upgrade x ./chart'
 
 # --- files ---
 file_case allow "$CLAUDE_PROJECT_DIR/src/app/main.py"

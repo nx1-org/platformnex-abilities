@@ -22,7 +22,20 @@ block() {
   exit 2
 }
 
-has() { printf '%s' "$cmd" | grep -Eiq -- "$1"; }
+# Check the command being run, not the text inside it. guard_text.py replaces search patterns,
+# messages and document bodies with TEXT, and works out which kubectl calls stay on this machine.
+# It fails closed: without python3, or when anything is unclear, the original command is checked.
+checked="$cmd"
+clustercmd="$cmd"
+if parsed="$(printf '%s' "$input" | python3 -I "$here/guard_text.py" 2>/dev/null)" && [ -n "$parsed" ]; then
+  sep=$'\n\x1e\n'
+  checked="${parsed%%"$sep"*}"
+  clustercmd="${parsed#*"$sep"}"
+fi
+
+# A here-string, not a pipe: with pipefail, grep -q closing a pipe early on a long command would
+# turn a match into "no match".
+has() { grep -Eiq -- "$1" <<<"$checked"; }
 
 # A command that only prints or searches text cannot change anything, so a blocked phrase inside
 # its arguments (git grep "gcloud run deploy" docs) is no reason to refuse it. The local-machine
@@ -55,7 +68,9 @@ hasx 'gh[[:space:]]+release[[:space:]]+(create|delete|edit)' && block "release t
 hasx '(terraform|tofu)[[:space:]]+(apply|destroy|import|state[[:space:]]+(rm|mv|push))' && block "infrastructure changes go through an IaC pull request and its pipeline"
 hasx 'gcloud[[:space:]]+(deploy|run[[:space:]]+(deploy|services[[:space:]]+(update|delete|replace|set-iam-policy|add-iam-policy-binding)))' && block "deploys go through the PlatformNEX Release flow"
 hasx 'gcloud[[:space:]]+(beta[[:space:]]+)?builds[[:space:]]+(submit|triggers[[:space:]]+(run|create|delete|update|import))' && block "builds are started by PlatformNEX triggers, not by hand"
-hasx 'kubectl[^;&|]*[[:space:]](apply|delete|edit|patch|replace|create|scale|autoscale|set|annotate|label|taint|drain|cordon|uncordon|rollout[[:space:]]+(restart|undo|pause|resume))([[:space:]]|$)' && block "cluster changes go through the GitOps repository and Argo CD"
+# Local clusters (kind, minikube, docker-desktop) are exempt from this rule only; see guard_text.py.
+clusterrule='kubectl[^;&|]*[[:space:]](apply|delete|edit|patch|replace|create|scale|autoscale|set|annotate|label|taint|drain|cordon|uncordon|rollout[[:space:]]+(restart|undo|pause|resume))([[:space:]]|$)'
+[ "$textonly" = 0 ] && grep -Eiq -- "$clusterrule" <<<"$clustercmd" && block "cluster changes go through the GitOps repository and Argo CD. For a local cluster, name it with --context (kind-*, minikube or docker-desktop); its API server must be on this machine"
 hasx 'argocd[[:space:]]+(app[[:space:]]+(sync|rollback|set|delete|create|patch|terminate-op|actions)|proj|repo|cluster|account)' && block "Argo CD is changed through the GitOps repository; roll back from a PlatformNEX release session"
 hasx 'helm[[:space:]]+(install|upgrade|rollback|uninstall|delete)' && block "releases go through the PlatformNEX Release flow"
 hasx 'make[[:space:]]+[^;&|]*promote' && block "promotion happens in a PlatformNEX release session"
