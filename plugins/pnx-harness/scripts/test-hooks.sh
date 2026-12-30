@@ -279,6 +279,12 @@ bash_case block $'cat > docs/a.md <<\'EOF\'\nhello\nEOF\nkubectl apply -f x'
 bash_case block $'bash -c "$(cat <<\'EOF\'\nkubectl apply -f x\nEOF\n)"'
 bash_case block $'echo "a\n\x1e\nb"; kubectl apply -f x'
 
+# A very long command must not slip past a rule that matches near its start.
+long="$(python3 -c 'print("a\n" * 150000)')"
+printf '%s' "$long" | python3 -c 'import json,sys; print(json.dumps({"tool_input":{"command":"kubectl apply -f x; #" + sys.stdin.read()}}))' > "${TMPDIR:-/tmp}/long.$$"
+bash "$here/guard-bash.sh" < "${TMPDIR:-/tmp}/long.$$" >/dev/null 2>&1; rc=$?; count=$((count + 1)); rm -f "${TMPDIR:-/tmp}/long.$$"
+if [ $rc -eq 2 ]; then echo 'ok    block kubectl apply followed by 300 KB of text'; else echo "FAIL  long command got exit $rc"; fail=1; fi
+
 # --- local clusters: a fake kubectl answers `config view` with each context's API server ---
 fakebin="$(mktemp -d)"
 cat > "$fakebin/kubectl" <<'FAKE'
